@@ -365,24 +365,33 @@ export default function Layout({ children, currentPageName }) {
               >
                 <ChevronRight className="w-6 h-6 text-white rotate-180" />
               </button>
-            ) : (
+            ) : !currentUser ? (
+              // The sign-in entry point used to be this same slot rendered as
+              // a bare circular "U" avatar placeholder -- indistinguishable
+              // from an actual profile picture, so new visitors landing on
+              // the public Home/Universe page had no visible cue that
+              // tapping it (or anything else) would get them to sign up.
               <button
                 onClick={() => {
                   if (window.NativeAppBridge?.triggerHaptic) {
                     window.NativeAppBridge.triggerHaptic('light');
                   }
-                  if (!currentUser) {
-                    setShowLoginModal(true);
-                  } else {
-                    setSidebarOpen(!sidebarOpen);
-                  }
+                  setShowLoginModal(true);
                 }}
+                className="flex-shrink-0 px-4 py-2 bg-purple-600 hover:bg-purple-700 rounded-full text-white text-sm font-semibold transition active:scale-95 whitespace-nowrap"
+                style={{ WebkitTapHighlightColor: 'transparent' }}
+              >
+                Sign In / Sign Up
+              </button>
+            ) : (
+              <button
+                onClick={() => setSidebarOpen(!sidebarOpen)}
                 className="flex-shrink-0 active:scale-95 transition-transform"
                 style={{ WebkitTapHighlightColor: 'transparent' }}
               >
                 {currentUser?.profile_picture ? (
-                  <img 
-                    src={currentUser.profile_picture} 
+                  <img
+                    src={currentUser.profile_picture}
                     alt={currentUser.full_name}
                     className="w-10 h-10 rounded-full object-cover border-2 border-white/20 hover:border-purple-500/50 transition"
                   />
