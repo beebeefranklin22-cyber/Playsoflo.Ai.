@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   X, Scissors, Sparkles, Tag, Film, CheckCircle,
   Loader2, Play, Pause, SkipBack, SkipForward,
-  Clock, Zap, Save, ChevronRight
+  Clock, Zap, Save, ChevronRight, Trash2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -22,7 +22,7 @@ const TAG_SUGGESTIONS = [
   "live", "vlog", "stream", "gameplay", "interview"
 ];
 
-export default function PostStreamEditor({ stream, onClose, onSaved }) {
+export default function PostStreamEditor({ stream, onClose, onSaved, onDiscarded }) {
   const videoRef = useRef(null);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -45,6 +45,7 @@ export default function PostStreamEditor({ stream, onClose, onSaved }) {
 
   // Save state
   const [saving, setSaving] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [activeStep, setActiveStep] = useState("trim"); // trim | highlights | metadata
 
   useEffect(() => {
@@ -206,6 +207,21 @@ Important: Keep start_time and end_time within 0 and ${Math.floor(duration || 36
       toast.error("Failed to save: " + e.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const discardRecording = async () => {
+    if (!confirm("Discard this recording? This can't be undone.")) return;
+    setDiscarding(true);
+    try {
+      await base44.entities.StreamingContent.delete(stream.id);
+      toast.success("Recording discarded");
+      onDiscarded?.();
+      onClose();
+    } catch (e) {
+      toast.error("Failed to discard: " + e.message);
+    } finally {
+      setDiscarding(false);
     }
   };
 
@@ -561,13 +577,26 @@ Important: Keep start_time and end_time within 0 and ${Math.floor(duration || 36
 
               <Button
                 onClick={saveVOD}
-                disabled={saving || !title.trim()}
+                disabled={saving || discarding || !title.trim()}
                 className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 h-12 font-bold text-base"
               >
                 {saving ? (
                   <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> Saving to channel...</>
                 ) : (
                   <><CheckCircle className="w-5 h-5 mr-2" /> Save VOD to Channel</>
+                )}
+              </Button>
+
+              <Button
+                onClick={discardRecording}
+                disabled={saving || discarding}
+                variant="outline"
+                className="w-full border-red-500/30 text-red-400 hover:text-red-300 hover:border-red-500/50 hover:bg-red-500/10"
+              >
+                {discarding ? (
+                  <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Discarding...</>
+                ) : (
+                  <><Trash2 className="w-4 h-4 mr-2" /> Discard Recording</>
                 )}
               </Button>
             </div>

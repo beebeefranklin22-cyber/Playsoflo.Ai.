@@ -8,7 +8,7 @@ import {
   TrendingUp, Users, Sparkles, Film, SlidersHorizontal,
   Upload, Clock, DollarSign, X, Search, ChevronRight,
    Star, Eye, Camera, StopCircle, RotateCcw, Video, Loader2, UserCheck,
-   Heart, Bookmark, Share2, MessageCircle
+   Heart, Bookmark, Share2, MessageCircle, Trash2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
@@ -237,6 +237,17 @@ export default function Streaming() {
     });
     toast.success("Saved to channel!");
     refetchEnded();
+  };
+
+  const discardEndedStream = async (streamId) => {
+    if (!confirm("Discard this recording? This can't be undone.")) return;
+    try {
+      await base44.entities.StreamingContent.delete(streamId);
+      toast.success("Recording discarded");
+      refetchEnded();
+    } catch {
+      toast.error("Couldn't discard the recording. Try again.");
+    }
   };
 
   const filteredContent = useMemo(() => {
@@ -604,6 +615,15 @@ export default function Streaming() {
                       onClick={() => saveToChannelMutation(s.id)}
                     >
                       Quick Save
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-white/20 text-red-400 hover:text-red-300 hover:border-red-500/50 px-2.5"
+                      onClick={() => discardEndedStream(s.id)}
+                      title="Discard this recording"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
                 </div>
@@ -1350,6 +1370,7 @@ export default function Streaming() {
           stream={editingStream}
           onClose={() => setEditingStream(null)}
           onSaved={() => { setEditingStream(null); refetchEnded(); }}
+          onDiscarded={() => refetchEnded()}
         />
       )}
     </div>
