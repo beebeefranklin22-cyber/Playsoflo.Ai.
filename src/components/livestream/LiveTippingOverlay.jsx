@@ -69,9 +69,18 @@ function ConfettiBurst({ active }) {
   );
 }
 
-export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser }) {
+export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser, showTriggerRow = true, open: controlledOpen, onOpenChange }) {
   const queryClient = useQueryClient();
-  const [showModal, setShowModal] = useState(false);
+  const [internalShowModal, setInternalShowModal] = useState(false);
+  // Controlled from outside (e.g. the mobile Gift button in
+  // LivestreamViewer.jsx opens this directly) when open/onOpenChange are
+  // given; otherwise falls back to its own internal state, same as the
+  // desktop sidebar's "Gifts" trigger button below always has.
+  const showModal = controlledOpen !== undefined ? controlledOpen : internalShowModal;
+  const setShowModal = (value) => {
+    if (onOpenChange) onOpenChange(value);
+    else setInternalShowModal(value);
+  };
   const [selectedGiftId, setSelectedGiftId] = useState(GIFT_CATALOG[0].id);
   const [customAmount, setCustomAmount] = useState("");
   const [message, setMessage] = useState("");
@@ -154,32 +163,37 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
 
   return (
     <>
-      {/* Quick gift buttons row */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {GIFT_CATALOG.slice(0, 4).map((gift) => (
+      {/* Quick gift buttons row -- desktop sidebar only; the mobile Gift
+          button in LivestreamViewer.jsx opens the modal below directly
+          instead, so this row isn't duplicated/squeezed into the mobile
+          overlay. */}
+      {showTriggerRow && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {GIFT_CATALOG.slice(0, 4).map((gift) => (
+            <motion.button
+              key={gift.id}
+              whileTap={{ scale: 0.9 }}
+              whileHover={{ scale: 1.05 }}
+              onClick={() => { setSelectedGiftId(gift.id); setCustomAmount(""); setStep("select"); setShowModal(true); }}
+              disabled={!currentUser}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r ${gift.gradient} text-white text-xs font-bold shadow-lg disabled:opacity-40 disabled:cursor-not-allowed`}
+            >
+              <span>{gift.emoji}</span>
+              ${gift.price}
+            </motion.button>
+          ))}
           <motion.button
-            key={gift.id}
             whileTap={{ scale: 0.9 }}
             whileHover={{ scale: 1.05 }}
-            onClick={() => { setSelectedGiftId(gift.id); setCustomAmount(""); setStep("select"); setShowModal(true); }}
+            onClick={openModal}
             disabled={!currentUser}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r ${gift.gradient} text-white text-xs font-bold shadow-lg disabled:opacity-40 disabled:cursor-not-allowed`}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold disabled:opacity-40"
           >
-            <span>{gift.emoji}</span>
-            ${gift.price}
+            <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
+            Gifts
           </motion.button>
-        ))}
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          whileHover={{ scale: 1.05 }}
-          onClick={openModal}
-          disabled={!currentUser}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold disabled:opacity-40"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
-          Gifts
-        </motion.button>
-      </div>
+        </div>
+      )}
 
       {/* Session total badge */}
       {sessionTotal > 0 && (
