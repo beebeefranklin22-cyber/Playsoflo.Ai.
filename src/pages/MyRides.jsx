@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { base44 } from "@/api/base44Client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { createPageUrl } from "@/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MapPin, Clock, Users, Share2, X,
   CheckCircle, ArrowRight, Crown, Star, MessageCircle,
-  Settings, Calendar, Gift
+  Settings, Calendar, Gift, AlertTriangle
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -23,6 +25,7 @@ import GiftRideModal from "../components/ride/GiftRideModal";
 import TipButton from "../components/TipButton";
 
 export default function MyRides() {
+  const navigate = useNavigate();
   const [currentUser, setCurrentUser] = useState(null);
   const [trackingRideId, setTrackingRideId] = useState(null);
   const [ratingRide, setRatingRide] = useState(null);
@@ -412,6 +415,16 @@ export default function MyRides() {
                           </Button>
                         </>
                       )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-red-400 border-red-500/30"
+                        onClick={() => navigate(
+                          `${createPageUrl("Disputes")}?reference_type=ride&reference_id=${ride.id}&respondent_email=${encodeURIComponent(ride.driver_email || '')}`
+                        )}
+                      >
+                        <AlertTriangle className="w-4 h-4" />
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>

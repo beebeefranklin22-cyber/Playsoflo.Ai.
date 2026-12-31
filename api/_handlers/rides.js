@@ -42,6 +42,7 @@ export default async function handler(req, res) {
     if (action === 'driver_cancel') return res.status(200).json(await driverCancelRide(admin, user, req.body));
     if (action === 'match_driver') return res.status(200).json(await matchDriver(admin, req.body));
     if (action === 'rate_driver') return res.status(200).json(await rateDriver(admin, user, req.body));
+    if (action === 'rate_passenger') return res.status(200).json(await ratePassenger(admin, user, req.body));
     return res.status(400).json({ error: `Unknown action "${action}"` });
   } catch (err) {
     console.error('rides error:', action, err);
@@ -432,6 +433,36 @@ async function rateDriver(admin, user, { ride_id, rating, review }) {
 
   const { data: stats, error: rpcError } = await admin.rpc('rate_driver', {
     p_driver_email: ride.driver_email,
+    p_rating: rating,
+  });
+  if (rpcError) throw rpcError;
+
+  return { success: true, ...stats };
+}
+
+// Mirrors rateDriver in the other direction -- driver rating a rider had
+// no path at all (no action, no RPC, no UI wired to it).
+async function ratePassenger(admin, user, { ride_id, rating, review }) {
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('rating must be a whole number from 1 to 5');
+
+  const { data: ride, error: rideError } = await admin.from('ride_requests').select('*').eq('id', ride_id).single();
+  if (rideError || !ride) throw new Error('Ride not found');
+  if (ride.driver_email !== user.email) throw new Error('You are not the driver on this ride');
+  const passengerEmail = ride.passenger_email || ride.created_by;
+  if (!passengerEmail) throw new Error('This ride has no passenger to rate');
+  if (ride.status !== 'completed') throw new Error('You can only rate a passenger after the ride is completed');
+  if (ride.driver_rating_of_passenger != null) throw new Error('You already rated this passenger');
+
+  const { error: updateError, count } = await admin
+    .from('ride_requests')
+    .update({ driver_rating_of_passenger: rating, driver_review_of_passenger: review || null }, { count: 'exact' })
+    .eq('id', ride_id)
+    .is('driver_rating_of_passenger', null);
+  if (updateError) throw updateError;
+  if (!count) throw new Error('You already rated this passenger');
+
+  const { data: stats, error: rpcError } = await admin.rpc('rate_passenger', {
+    p_passenger_email: passengerEmail,
     p_rating: rating,
   });
   if (rpcError) throw rpcError;

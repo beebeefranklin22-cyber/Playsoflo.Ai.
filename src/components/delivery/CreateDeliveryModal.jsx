@@ -1,18 +1,20 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Package, MapPin, DollarSign, Loader2, TrendingDown } from "lucide-react";
+import { X, Package, MapPin, DollarSign, Loader2, TrendingDown, Wallet, CreditCard } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
+import StripePaymentForm from "@/components/payment/StripePaymentForm";
 
 export default function CreateDeliveryModal({ currentUser, onClose }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [pricing, setPricing] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('wallet');
   const [formData, setFormData] = useState({
     sender_name: currentUser?.full_name || '',
     sender_phone: '',
@@ -34,65 +36,91 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
     signature_required: false
   });
 
-  const geocodeAddress = async (address) => {
-    // In production, use Google Maps Geocoding API
-    // For now, return mock coordinates
-    return [25.7617 + Math.random() * 0.1, -80.1918 + Math.random() * 0.1];
+  // Address autocomplete -- same pattern/backend (api/geo.js's keyless
+  // Nominatim geocoding, via calculateRideRoute) HailRideModal.jsx already
+  // uses for ride pickup/dropoff. This used to be a mock that returned
+  // random coordinates near Miami regardless of the address typed, which
+  // broke pricing distance, driver-proximity matching, and map pins alike.
+  const [pickupSuggestions, setPickupSuggestions] = useState([]);
+  const [deliverySuggestions, setDeliverySuggestions] = useState([]);
+  const [loadingPickupSuggestions, setLoadingPickupSuggestions] = useState(false);
+  const [loadingDeliverySuggestions, setLoadingDeliverySuggestions] = useState(false);
+  const pickupTimerRef = useRef(null);
+  const deliveryTimerRef = useRef(null);
+
+  const fetchSuggestions = async (input, setSuggestions, setLoadingFlag) => {
+    if (!input || input.trim().length < 4) {
+      setSuggestions([]);
+      return;
+    }
+    setLoadingFlag(true);
+    try {
+      const { data } = await base44.functions.invoke('calculateRideRoute', { autocomplete: input.trim() });
+      setSuggestions(data?.suggestions || []);
+    } catch {
+      setSuggestions([]);
+    } finally {
+      setLoadingFlag(false);
+    }
+  };
+
+  const handlePickupChange = (e) => {
+    const val = e.target.value;
+    setFormData(p => ({ ...p, pickup_address: val, pickup_coords: null }));
+    setPickupSuggestions([]);
+    if (pickupTimerRef.current) clearTimeout(pickupTimerRef.current);
+    pickupTimerRef.current = setTimeout(() => fetchSuggestions(val, setPickupSuggestions, setLoadingPickupSuggestions), 350);
+  };
+
+  const handleDeliveryChange = (e) => {
+    const val = e.target.value;
+    setFormData(p => ({ ...p, delivery_address: val, delivery_coords: null }));
+    setDeliverySuggestions([]);
+    if (deliveryTimerRef.current) clearTimeout(deliveryTimerRef.current);
+    deliveryTimerRef.current = setTimeout(() => fetchSuggestions(val, setDeliverySuggestions, setLoadingDeliverySuggestions), 350);
   };
 
   const calculatePrice = async () => {
     setLoading(true);
     try {
-      const pickupCoords = await geocodeAddress(formData.pickup_address);
-      const deliveryCoords = await geocodeAddress(formData.delivery_address);
-
       const { data } = await base44.functions.invoke('calculateDeliveryPrice', {
-        pickup_coords: pickupCoords,
-        delivery_coords: deliveryCoords,
+        pickup_coords: formData.pickup_coords,
+        delivery_coords: formData.delivery_coords,
         package_type: formData.package_type,
         package_weight: parseFloat(formData.package_weight) || 0,
         package_value: parseFloat(formData.package_value) || 0,
         delivery_type: formData.delivery_type,
         urgency_level: formData.urgency_level
       });
+      if (data?.error) throw new Error(data.error);
 
       setPricing(data.pricing);
-      setFormData({
-        ...formData,
-        pickup_coords: pickupCoords,
-        delivery_coords: deliveryCoords
-      });
       setStep(3);
     } catch (error) {
-      toast.error('Failed to calculate price');
+      toast.error(error.message || 'Failed to calculate price');
     } finally {
       setLoading(false);
     }
   };
 
-  const createDelivery = async () => {
+  const createDelivery = async (confirmPaymentIntentId) => {
     setLoading(true);
     try {
       const { data } = await base44.functions.invoke('createDeliveryOrder', {
         order_data: formData,
-        pricing: pricing
+        payment_method: paymentMethod,
+        confirm_payment_intent_id: confirmPaymentIntentId,
       });
+      if (data?.error) throw new Error(data.error);
 
       queryClient.invalidateQueries({ queryKey: ['my-deliveries'] });
       queryClient.invalidateQueries({ queryKey: ['currentUser'] });
-      
-      const franchiseMsg = data.franchise ? ` Assigned to ${data.franchise}.` : '';
+
       const waitMsg = data.estimated_wait_minutes ? ` Est. wait: ${data.estimated_wait_minutes} min` : '';
-      
-      toast.success(`🚚 Delivery created! Order #${data.order_number.substring(0, 8)}.${franchiseMsg}${waitMsg}`);
+      toast.success(`🚚 Delivery created! Order #${data.order_number?.substring(0, 8)}.${waitMsg}`);
       onClose();
     } catch (error) {
-      const errorData = error.response?.data || {};
-      if (errorData.error === 'Insufficient balance') {
-        toast.error(`Insufficient balance. Need $${errorData.required}, have $${errorData.available}`);
-      } else {
-        toast.error(errorData.error || 'Failed to create delivery');
-      }
+      toast.error(error.message || 'Failed to create delivery');
     } finally {
       setLoading(false);
     }
@@ -144,12 +172,39 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                 className="bg-white/10 border-white/20 text-white"
               />
 
-              <Textarea
-                placeholder="Pickup Address *"
-                value={formData.pickup_address}
-                onChange={(e) => setFormData({ ...formData, pickup_address: e.target.value })}
-                className="bg-white/10 border-white/20 text-white"
-              />
+              <div className="relative">
+                <Input
+                  placeholder="Pickup Address *"
+                  value={formData.pickup_address}
+                  onChange={handlePickupChange}
+                  className="bg-white/10 border-white/20 text-white"
+                  autoComplete="off"
+                />
+                {loadingPickupSuggestions && (
+                  <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-gray-400" />
+                )}
+                {formData.pickup_coords && !loadingPickupSuggestions && (
+                  <p className="text-green-400 text-xs mt-1">✓ Address confirmed</p>
+                )}
+                {pickupSuggestions.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 z-50 mt-1 bg-gray-800 border border-white/20 rounded-xl overflow-hidden shadow-xl">
+                    {pickupSuggestions.map((s, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setFormData(p => ({ ...p, pickup_address: s.display_name, pickup_coords: [s.lat, s.lon] }));
+                          setPickupSuggestions([]);
+                        }}
+                        className="w-full text-left px-4 py-3 text-white text-sm hover:bg-white/10 transition flex items-center gap-2 border-b border-white/5 last:border-0"
+                      >
+                        <MapPin className="w-4 h-4 text-green-400 flex-shrink-0" />
+                        {s.display_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <h3 className="text-white font-bold mt-6 mb-4">Package Details</h3>
 
@@ -192,11 +247,14 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
 
               <Button
                 onClick={() => setStep(2)}
-                disabled={!formData.sender_name || !formData.sender_phone || !formData.pickup_address}
+                disabled={!formData.sender_name || !formData.sender_phone || !formData.pickup_coords}
                 className="w-full bg-blue-600 hover:bg-blue-700 py-6"
               >
                 Next: Recipient Info
               </Button>
+              {formData.pickup_address && !formData.pickup_coords && (
+                <p className="text-yellow-400 text-xs text-center -mt-2">Pick an address from the suggestions to continue</p>
+              )}
             </motion.div>
           )}
 
@@ -223,12 +281,39 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                 className="bg-white/10 border-white/20 text-white"
               />
 
-              <Textarea
-                placeholder="Delivery Address *"
-                value={formData.delivery_address}
-                onChange={(e) => setFormData({ ...formData, delivery_address: e.target.value })}
-                className="bg-white/10 border-white/20 text-white"
-              />
+              <div className="relative">
+                <Input
+                  placeholder="Delivery Address *"
+                  value={formData.delivery_address}
+                  onChange={handleDeliveryChange}
+                  className="bg-white/10 border-white/20 text-white"
+                  autoComplete="off"
+                />
+                {loadingDeliverySuggestions && (
+                  <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-gray-400" />
+                )}
+                {formData.delivery_coords && !loadingDeliverySuggestions && (
+                  <p className="text-green-400 text-xs mt-1">✓ Address confirmed</p>
+                )}
+                {deliverySuggestions.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 z-50 mt-1 bg-gray-800 border border-white/20 rounded-xl overflow-hidden shadow-xl">
+                    {deliverySuggestions.map((s, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setFormData(p => ({ ...p, delivery_address: s.display_name, delivery_coords: [s.lat, s.lon] }));
+                          setDeliverySuggestions([]);
+                        }}
+                        className="w-full text-left px-4 py-3 text-white text-sm hover:bg-white/10 transition flex items-center gap-2 border-b border-white/5 last:border-0"
+                      >
+                        <MapPin className="w-4 h-4 text-green-400 flex-shrink-0" />
+                        {s.display_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <h3 className="text-white font-bold mt-6 mb-4">Delivery Options</h3>
 
@@ -280,7 +365,7 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                 </Button>
                 <Button
                   onClick={calculatePrice}
-                  disabled={loading || !formData.recipient_name || !formData.recipient_phone || !formData.delivery_address}
+                  disabled={loading || !formData.recipient_name || !formData.recipient_phone || !formData.delivery_coords}
                   className="flex-1 bg-blue-600 hover:bg-blue-700 py-6"
                 >
                   {loading ? (
@@ -392,7 +477,41 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                 </div>
               </div>
 
-              {/* Confirm */}
+              {/* Payment method */}
+              <div>
+                <h3 className="text-white font-bold mb-3">Payment Method</h3>
+                <div className="flex gap-1 p-1 bg-white/5 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('wallet')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-sm font-semibold transition ${paymentMethod === 'wallet' ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"}`}
+                  >
+                    <Wallet className="w-4 h-4" /> Wallet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('card')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-sm font-semibold transition ${paymentMethod === 'card' ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"}`}
+                  >
+                    <CreditCard className="w-4 h-4" /> Card
+                  </button>
+                </div>
+              </div>
+
+              {paymentMethod === 'card' ? (
+                <div className="space-y-3">
+                  <StripePaymentForm
+                    amount={pricing.total_price}
+                    referenceType="delivery_fare"
+                    description={`Delivery from ${formData.pickup_address} to ${formData.delivery_address}`}
+                    onSuccess={(paymentIntentId) => createDelivery(paymentIntentId)}
+                    onError={(msg) => toast.error(msg)}
+                  />
+                  <Button onClick={() => setStep(2)} variant="outline" className="w-full border-white/20 text-white" disabled={loading}>
+                    Back
+                  </Button>
+                </div>
+              ) : (
               <div className="flex gap-3">
                 <Button
                   onClick={() => setStep(2)}
@@ -402,7 +521,7 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                   Back
                 </Button>
                 <Button
-                  onClick={createDelivery}
+                  onClick={() => createDelivery()}
                   disabled={loading}
                   className="flex-1 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 py-6"
                 >
@@ -418,6 +537,7 @@ export default function CreateDeliveryModal({ currentUser, onClose }) {
                   )}
                 </Button>
               </div>
+              )}
             </motion.div>
           )}
         </div>

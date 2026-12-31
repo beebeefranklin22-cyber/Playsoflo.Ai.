@@ -11,12 +11,14 @@ import { motion, AnimatePresence } from "framer-motion";
 
 export default function Disputes() {
   const queryClient = useQueryClient();
-  const [showForm, setShowForm] = useState(false);
+  const params = new URLSearchParams(window.location.search);
+  const prefillType = params.get('reference_type');
+  const [showForm, setShowForm] = useState(!!prefillType);
   const [selectedDispute, setSelectedDispute] = useState(null);
   const [form, setForm] = useState({
-    reference_type: "booking",
-    reference_id: "",
-    respondent_email: "",
+    reference_type: prefillType || "booking",
+    reference_id: params.get('reference_id') || "",
+    respondent_email: params.get('respondent_email') || "",
     reason: "service_not_provided",
     description: "",
     amount_disputed: 0
@@ -139,6 +141,8 @@ export default function Disputes() {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="booking">Booking</SelectItem>
+                          <SelectItem value="ride">Ride</SelectItem>
+                          <SelectItem value="delivery">Delivery</SelectItem>
                           <SelectItem value="order">Order</SelectItem>
                           <SelectItem value="escrow">Escrow</SelectItem>
                           <SelectItem value="payment">Payment</SelectItem>

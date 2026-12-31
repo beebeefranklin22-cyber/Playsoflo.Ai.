@@ -1,14 +1,21 @@
 import React, { useState } from "react";
-import { X, MapPin, Package, Truck, CheckCircle, Clock, Star, Navigation } from "lucide-react";
+import { X, MapPin, Package, Truck, CheckCircle, Clock, Star, Navigation, MessageCircle, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { createPageUrl } from "@/utils";
 import { base44 } from "@/api/base44Client";
 import LiveGPSTracking from "./LiveGPSTracking";
 import RatingModal from "./RatingModal";
+import DeliveryChatModal from "../chat/DeliveryChatModal";
+import DeliveryCancellationModal from "./DeliveryCancellationModal";
 
 export default function DeliveryTrackingModal({ delivery, currentUser, onClose }) {
+  const navigate = useNavigate();
   const [showRating, setShowRating] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [showCancel, setShowCancel] = useState(false);
 
   const trackingSteps = [
     { status: 'pending', label: 'Order Placed', icon: Package },
@@ -72,14 +79,17 @@ export default function DeliveryTrackingModal({ delivery, currentUser, onClose }
             </div>
           )}
 
-          {/* Live GPS Tracking */}
-          {(liveDelivery.status === 'in_transit' || liveDelivery.status === 'picked_up') && liveDelivery.driver_location && (
+          {/* Live GPS Tracking -- current_location/location_updated_at are
+              the real delivery_orders columns (migration 0005); the driver
+              side (updateDriverLocation.js) writes those, so the customer
+              side needs to read the same names, not driver_location. */}
+          {(liveDelivery.status === 'in_transit' || liveDelivery.status === 'picked_up') && liveDelivery.current_location && (
             <div className="mb-6">
               <h3 className="text-white font-bold mb-3 flex items-center gap-2">
                 <Navigation className="w-5 h-5 text-blue-400" />
                 Live GPS Tracking
               </h3>
-              <LiveGPSTracking delivery={liveDelivery} driverLocation={liveDelivery.driver_location} />
+              <LiveGPSTracking delivery={liveDelivery} driverLocation={liveDelivery.current_location} />
             </div>
           )}
 
@@ -115,6 +125,38 @@ export default function DeliveryTrackingModal({ delivery, currentUser, onClose }
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex gap-3">
+            {liveDelivery.driver_email && !['delivered', 'cancelled'].includes(liveDelivery.status) && (
+              <Button
+                onClick={() => setShowChat(true)}
+                variant="outline"
+                className="flex-1 border-cyan-500/30 text-cyan-400"
+              >
+                <MessageCircle className="w-4 h-4 mr-2" />
+                Chat with Driver
+              </Button>
+            )}
+            {!['in_transit', 'delivered', 'cancelled'].includes(liveDelivery.status) && (
+              <Button
+                onClick={() => setShowCancel(true)}
+                variant="outline"
+                className="flex-1 border-red-500/30 text-red-400"
+              >
+                Cancel Delivery
+              </Button>
+            )}
+            <Button
+              onClick={() => navigate(
+                `${createPageUrl("Disputes")}?reference_type=delivery&reference_id=${liveDelivery.id}&respondent_email=${encodeURIComponent(liveDelivery.driver_email || '')}`
+              )}
+              variant="outline"
+              size="icon"
+              className="border-red-500/30 text-red-400"
+            >
+              <AlertTriangle className="w-4 h-4" />
+            </Button>
           </div>
 
           {/* Delivery Details */}
@@ -258,6 +300,24 @@ export default function DeliveryTrackingModal({ delivery, currentUser, onClose }
         <RatingModal
           delivery={liveDelivery}
           onClose={() => setShowRating(false)}
+        />
+      )}
+
+      <DeliveryChatModal
+        open={showChat}
+        onClose={() => setShowChat(false)}
+        delivery={liveDelivery}
+      />
+
+      {showCancel && (
+        <DeliveryCancellationModal
+          open={showCancel}
+          onClose={(cancelled) => {
+            setShowCancel(false);
+            if (cancelled) onClose();
+          }}
+          delivery={liveDelivery}
+          userType="sender"
         />
       )}
     </div>

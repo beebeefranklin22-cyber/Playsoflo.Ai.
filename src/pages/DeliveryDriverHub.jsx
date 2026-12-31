@@ -3,9 +3,9 @@ import { base44 } from "@/api/base44Client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { 
-  Truck, Package, DollarSign, MapPin, 
-  ArrowLeft, Navigation, TrendingUp, Car, Camera
+import {
+  Truck, Package, DollarSign, MapPin,
+  ArrowLeft, Navigation, TrendingUp, Car, Camera, MessageCircle, X
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,8 @@ import { toast } from "sonner";
 import VehicleManagementModal from "../components/delivery/VehicleManagementModal";
 import ProofOfDeliveryModal from "../components/delivery/ProofOfDeliveryModal";
 import DriverEarningsSummary from "../components/delivery/DriverEarningsSummary";
+import DeliveryChatModal from "../components/chat/DeliveryChatModal";
+import DeliveryCancellationModal from "../components/delivery/DeliveryCancellationModal";
 import { filterNearbyRequests, DEFAULT_DRIVER_RADIUS_MILES } from "@/lib/geoUtils";
 import { useNewArrivalAlert } from "@/hooks/useNewArrivalAlert";
 import IncomingWorkAlert from "../components/notifications/IncomingWorkAlert";
@@ -26,6 +28,8 @@ export default function DeliveryDriverHub() {
   const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [showProofModal, setShowProofModal] = useState(false);
   const [deliveryForProof, setDeliveryForProof] = useState(null);
+  const [chatDelivery, setChatDelivery] = useState(null);
+  const [cancelDelivery, setCancelDelivery] = useState(null);
   const [driverLocation, setDriverLocation] = useState(null);
 
   useEffect(() => {
@@ -95,35 +99,24 @@ export default function DeliveryDriverHub() {
 
   const acceptOrderMutation = useMutation({
     mutationFn: async (orderId) => {
-      await base44.entities.DeliveryOrder.update(orderId, {
-        driver_email: currentUser.email,
-        status: 'driver_assigned',
-        tracking_updates: [
-          ...(selectedOrder.tracking_updates || []),
-          {
-            timestamp: new Date().toISOString(),
-            status: 'driver_assigned',
-            message: 'Driver accepted delivery',
-            location: selectedOrder.pickup_address
-          }
-        ]
-      });
-
-      // Notify sender
-      await base44.entities.Notification.create({
-        recipient_email: selectedOrder.sender_email,
-        type: 'system_alert',
-        title: '🚚 Driver Assigned',
-        message: `A driver has been assigned to your delivery #${selectedOrder.order_number?.substring(0, 8)}`,
-        reference_type: 'delivery',
-        reference_id: orderId
-      });
+      // Was a plain client-side DeliveryOrder.update() with no guard on
+      // status/driver_email -- two drivers tapping Accept on the same
+      // order at once could both "win" it. acceptDelivery is a secure,
+      // atomic server-side claim (same pattern as ride acceptance).
+      const { data } = await base44.functions.invoke('acceptDelivery', { order_id: orderId });
+      if (data?.error) throw new Error(data.error);
+      return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['available-deliveries'] });
       queryClient.invalidateQueries({ queryKey: ['my-active-deliveries'] });
       setSelectedOrder(null);
       toast.success('✅ Delivery accepted!');
+    },
+    onError: (err) => {
+      toast.error(err.message || 'This delivery is no longer available');
+      queryClient.invalidateQueries({ queryKey: ['available-deliveries'] });
+      setSelectedOrder(null);
     }
   });
 
@@ -314,6 +307,20 @@ export default function DeliveryDriverHub() {
                       >
                         <Navigation className="w-4 h-4 mr-2" />
                         Navigate to {order.status === 'driver_assigned' ? 'Pickup' : 'Delivery'}
+                      </Button>
+                      <Button
+                        onClick={() => setChatDelivery(order)}
+                        variant="outline"
+                        className="border-cyan-500/30 text-cyan-400"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        onClick={() => setCancelDelivery(order)}
+                        variant="outline"
+                        className="border-red-500/30 text-red-400"
+                      >
+                        <X className="w-4 h-4" />
                       </Button>
                     </div>
 
@@ -530,6 +537,24 @@ export default function DeliveryDriverHub() {
             setShowProofModal(false);
             setDeliveryForProof(null);
           }}
+        />
+      )}
+
+      <DeliveryChatModal
+        open={!!chatDelivery}
+        onClose={() => setChatDelivery(null)}
+        delivery={chatDelivery}
+      />
+
+      {cancelDelivery && (
+        <DeliveryCancellationModal
+          open={!!cancelDelivery}
+          onClose={(cancelled) => {
+            setCancelDelivery(null);
+            if (cancelled) queryClient.invalidateQueries({ queryKey: ['my-active-deliveries'] });
+          }}
+          delivery={cancelDelivery}
+          userType="driver"
         />
       )}
     </div>
