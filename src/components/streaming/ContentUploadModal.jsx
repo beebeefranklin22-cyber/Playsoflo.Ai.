@@ -68,11 +68,21 @@ export default function ContentUploadModal({ currentUser, onClose }) {
       uploadedVideoUrlRef.current = file_url;
       setVideoUploadState("done");
       toast.success("✅ Video upload complete!", { position: "bottom-center" });
-    } catch {
+    } catch (e) {
       clearInterval(progressIntervalRef.current);
       setUploadProgress(0);
       setVideoUploadState("error");
-      toast.error("Video upload failed — try a URL instead.", { position: "bottom-center" });
+      // Surface the real reason instead of a generic message -- the most
+      // common one by far is the file exceeding Supabase Storage's size
+      // limit, which reads nothing like "too large" by default.
+      const msg = e?.message || "";
+      const isSizeLimit = /exceed|maximum allowed size|payload too large|413/i.test(msg);
+      toast.error(
+        isSizeLimit
+          ? `This file is too large for the current upload limit (${(file.size / (1024 * 1024)).toFixed(0)}MB). Try a smaller file or paste a video URL instead.`
+          : `Video upload failed${msg ? `: ${msg}` : ""} — try a URL instead.`,
+        { position: "bottom-center" }
+      );
     }
   }, []);
 
