@@ -90,7 +90,11 @@ export default function PropertyProviderHub() {
     queryKey: ["my-properties", currentUser?.email],
     queryFn: async () => {
       if (!currentUser) return [];
-      return await base44.entities.Property.list();
+      // Was Property.list() with no filter -- showed every host's
+      // properties on this page as if they were the signed-in provider's
+      // own (Edit/Delete on someone else's listing then silently failed
+      // via RLS when clicked).
+      return await base44.entities.Property.filter({ created_by: currentUser.email });
     },
     enabled: !!currentUser,
   });
@@ -115,7 +119,15 @@ export default function PropertyProviderHub() {
 
   const createPropertyMutation = useMutation({
     mutationFn: async (data) => {
-      return await base44.entities.Property.create(data);
+      // Was missing created_by/host_email entirely -- the
+      // properties_insert_own RLS policy requires auth.email() =
+      // created_by, so every listing created from this screen was
+      // rejected outright.
+      return await base44.entities.Property.create({
+        ...data,
+        created_by: currentUser.email,
+        host_email: currentUser.email,
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries(["my-properties"]);
@@ -140,6 +152,9 @@ export default function PropertyProviderHub() {
         minimum_stay: 1,
         verified_host: false
       });
+    },
+    onError: (error) => {
+      toast.error("Failed to list property: " + error.message);
     },
   });
 
@@ -642,10 +657,11 @@ export default function PropertyProviderHub() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => toast.info("Reviewing guests is coming soon")}
-                          className="flex-1"
+                          disabled
+                          title="Reviewing guests is coming soon"
+                          className="flex-1 opacity-50 cursor-not-allowed"
                         >
-                          Leave Review
+                          Leave Review (Coming Soon)
                         </Button>
                       )}
                     </div>

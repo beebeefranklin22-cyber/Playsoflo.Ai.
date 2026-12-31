@@ -28,8 +28,8 @@ export default function RideRequestCard({ ride, onAccept, onDecline, onNavigate 
   const { data: customerData } = useQuery({
     queryKey: ['customer-preferences', passengerEmail],
     queryFn: async () => {
-      const users = await base44.entities.User.list();
-      return users.find(u => u.email === passengerEmail);
+      const users = await base44.entities.User.filter({ email: passengerEmail });
+      return users[0];
     },
     enabled: !!passengerEmail
   });

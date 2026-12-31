@@ -27,6 +27,14 @@ export const base44 = {
     updateMe: (data) => User.updateMyProfile(data),
     login: (creds) => User.login(creds),
     logout: () => User.logout(),
+    // Called from ~20 places across the app ("sign in to do this") but was
+    // never actually defined -- every one of those calls threw
+    // "redirectToLogin is not a function" instead of prompting sign-in.
+    // This module has no access to React state or the router, so it
+    // dispatches an event Layout.jsx listens for to open the already
+    // globally-mounted LoginModal, the same one every other sign-in entry
+    // point in the app uses.
+    redirectToLogin: () => window.dispatchEvent(new Event('playsoflo:show-login')),
   },
 
   // Best-effort page-view logging. Not critical to app function, so
