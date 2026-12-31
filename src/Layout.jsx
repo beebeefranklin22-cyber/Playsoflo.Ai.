@@ -95,6 +95,15 @@ export default function Layout({ children, currentPageName }) {
     };
   }, [currentPath]);
 
+  // base44.auth.redirectToLogin() (called from ~20 places app-wide for
+  // "sign in to do this" prompts) dispatches this since it has no access
+  // to this component's state.
+  useEffect(() => {
+    const handler = () => setShowLoginModal(true);
+    window.addEventListener('playsoflo:show-login', handler);
+    return () => window.removeEventListener('playsoflo:show-login', handler);
+  }, []);
+
   // Restore scroll position when returning to a page
   useEffect(() => {
     const savedPosition = tabScrollPositions.current[currentPath];

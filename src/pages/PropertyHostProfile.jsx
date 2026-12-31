@@ -10,6 +10,7 @@ import {
   Calendar, Home, Bed, Bath, Maximize
 } from "lucide-react";
 import { motion } from "framer-motion";
+import { mapPropertyBookingToGeneric } from "@/lib/propertyBookingAdapter";
 
 export default function PropertyHostProfile() {
   const navigate = useNavigate();
@@ -46,8 +47,12 @@ export default function PropertyHostProfile() {
     queryKey: ["host-bookings", hostEmail],
     queryFn: async () => {
       if (!hostEmail) return [];
-      const allBookings = await base44.entities.Booking.list();
-      return allBookings.filter(b => b.provider_email === hostEmail);
+      // Was querying the generic Booking entity by provider_email -- real
+      // property bookings are written to PropertyBooking by host_email
+      // (see src/lib/propertyBookingAdapter.js), so this always came back
+      // empty.
+      const propertyBookings = await base44.entities.PropertyBooking.filter({ host_email: hostEmail });
+      return propertyBookings.map(mapPropertyBookingToGeneric);
     },
     enabled: !!hostEmail,
   });
@@ -56,9 +61,11 @@ export default function PropertyHostProfile() {
     queryKey: ["host-reviews", hostEmail],
     queryFn: async () => {
       if (!hostEmail) return [];
-      return await base44.entities.UserReview.filter({ 
-        reviewed_email: hostEmail,
-        review_type: "host"
+      // Was filtering on reviewed_email + review_type: "host" -- real
+      // property reviews (PropertyReviewModal.jsx) write reviewed_user_email
+      // and never set review_type at all, so this always came back empty.
+      return await base44.entities.UserReview.filter({
+        reviewed_user_email: hostEmail,
       });
     },
     enabled: !!hostEmail,

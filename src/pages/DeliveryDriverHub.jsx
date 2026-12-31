@@ -190,13 +190,25 @@ export default function DeliveryDriverHub() {
       />
       <div className="bg-gradient-to-r from-cyan-600 to-blue-600 p-6 border-b border-white/10">
         <div className="max-w-7xl mx-auto">
-          <button
-            onClick={() => navigate(createPageUrl("Home"))}
-            className="flex items-center gap-2 text-white mb-4 hover:opacity-80 transition"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back
-          </button>
+          <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+            <button
+              onClick={() => navigate(createPageUrl("Home"))}
+              className="flex items-center gap-2 text-white hover:opacity-80 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back
+            </button>
+            <button
+              onClick={async () => {
+                await base44.auth.updateMe({ driver_mode: "rides" }).catch(() => {});
+                navigate(createPageUrl("DriverHub"));
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-full text-white text-sm transition"
+            >
+              <Car className="w-4 h-4" />
+              Switch to Ride Hailing
+            </button>
+          </div>
 
           <div className="flex items-center justify-between">
             <div>

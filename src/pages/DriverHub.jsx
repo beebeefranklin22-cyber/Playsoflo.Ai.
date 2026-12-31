@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import PageWrapper from "@/components/PageWrapper";
 import { base44 } from "@/api/base44Client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
+import { useNavigate } from "react-router-dom";
+import { createPageUrl } from "@/utils";
 import {
   DollarSign, Clock, Star, Zap, Award,
   MapPin, ArrowUpRight, Activity, Target, Gift, Calendar, BarChart3, Bell, MessageCircle, User, Brain, AlertTriangle,
@@ -46,6 +48,7 @@ export default function DriverHub() {
   const [driverMode, setDriverMode] = useState("rides"); // "rides" | "delivery"
   const [showStandards, setShowStandards] = useState(false);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   useEffect(() => {
     base44.auth.me().then(user => {
@@ -143,6 +146,29 @@ export default function DriverHub() {
     initialData: []
   });
 
+  // Real last-7-days earnings by day, for EarningsChart below -- it used to
+  // render with no data prop at all, silently falling back to its own
+  // hardcoded mock numbers (a fixed $1475/week, same every driver, every
+  // visit) instead of ever showing what the driver actually earned.
+  const weeklyEarningsData = useMemo(() => {
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      days.push({ key: d.toDateString(), day: d.toLocaleDateString('en-US', { weekday: 'short' }), earnings: 0 });
+    }
+    const byKey = Object.fromEntries(days.map((d) => [d.key, d]));
+    recentRides
+      .filter((r) => r.status === 'completed' && r.updated_date)
+      .forEach((r) => {
+        const key = new Date(r.updated_date).toDateString();
+        if (byKey[key]) {
+          byKey[key].earnings += (r.fare_breakdown?.total_fare || 0) * 0.9;
+        }
+      });
+    return days.map((d) => ({ day: d.day, earnings: Math.round(d.earnings * 100) / 100 }));
+  }, [recentRides]);
+
   const { data: pendingRequests = [] } = useQuery({
     queryKey: ['pending-ride-requests', driverLocation],
     queryFn: async () => {
@@ -204,44 +230,27 @@ export default function DriverHub() {
   });
 
   const handleModeChange = async (newMode) => {
-    setDriverMode(newMode);
     await base44.auth.updateMe({ driver_mode: newMode });
-    queryClient.invalidateQueries(['pending-ride-requests']);
-    toast.success(newMode === "rides" ? "Switched to Ride Hailing mode" : "Switched to Delivery mode");
-  };
-
-  const handleCashOut = async () => {
-    const amount = todayStats?.pending_payout || 0;
-    if (amount <= 0) {
-      alert("No funds available for cash out");
+    if (newMode === "delivery") {
+      // This page's pendingRequests query only ever reads RideRequest --
+      // real delivery jobs live in a separate DeliveryOrder entity, shown
+      // only on DeliveryDriverHub (a page nothing in the app links to).
+      // Switching to "Delivery" here used to just relabel this same
+      // ride-request list ("New Delivery Orders") without ever showing a
+      // single real delivery -- send the driver to the page that actually
+      // has them instead of pretending this one does.
+      toast.success("Switching to Delivery mode");
+      navigate(createPageUrl("DeliveryDriverHub"));
       return;
     }
-
-    // Create instant payout
-    try {
-      await base44.entities.Payment.create({
-        amount_usd: amount,
-        amount_rri: 0,
-        method: "bank",
-        status: "completed",
-        reference_type: "other",
-        reference_id: currentUser.id,
-        memo: "Instant driver cash out"
-      });
-
-      // Update stats to reset pending payout
-      if (todayStats) {
-        await base44.entities.DriverStats.update(todayStats.id, {
-          pending_payout: 0
-        });
-      }
-
-      alert(`$${amount.toFixed(2)} cashed out successfully! Funds will arrive in 1-2 business days.`);
-    } catch (error) {
-      console.error("Cash out error:", error);
-      alert("Cash out failed. Please try again.");
-    }
+    setDriverMode(newMode);
+    queryClient.invalidateQueries(['pending-ride-requests']);
+    toast.success("Switched to Ride Hailing mode");
   };
+
+  // The fake client-side "Instant Cash Out" that used to live here was
+  // removed -- see the Earnings Card below, which now links to the real
+  // Wallet withdrawal flow instead.
 
   const stats = activeTab === "today" ? todayStats : weeklyStats;
   const guaranteedHourly = 18; // $18/hour guaranteed minimum
@@ -593,28 +602,36 @@ export default function DriverHub() {
           </Card>
         )}
 
-        {/* Earnings Card */}
+        {/* Earnings Card -- "Instant Cash Out" used to be entirely
+            client-side: it inserted a Payment row with status: 'completed'
+            and zeroed out DriverStats.pending_payout directly from the
+            browser, with no real payout rail behind it at all (no Stripe
+            transfer, nothing) -- a driver could self-report any balance
+            and self-insert a matching "completed" payment. Ride completion
+            already credits real driver earnings straight into the driver's
+            actual wallet balance (api/_handlers/rides.js's completeRide,
+            via wallet_move), so the real cash-out action is the existing,
+            already-working Wallet withdrawal flow -- same fix pattern used
+            for ProviderPayoutManager/PayoutRequestModal earlier. */}
         <Card className="bg-gradient-to-br from-green-600 to-emerald-600 border-0 shadow-2xl mb-6">
           <CardContent className="p-4 sm:p-6">
-            {/* Cash out row */}
             <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
               <div>
                 <div className="text-white/80 text-xs mb-1 flex items-center gap-1">
                   <DollarSign className="w-3 h-3" />
-                  Available to Cash Out
+                  Wallet Balance
                 </div>
                 <div className="text-4xl sm:text-5xl font-bold text-white">
-                  ${(stats?.pending_payout || 0).toFixed(2)}
+                  ${(currentUser?.usd_balance || currentUser?.balance_usd || 0).toFixed(2)}
                 </div>
               </div>
               <div className="flex flex-col gap-2 flex-shrink-0">
                 <Button
-                  onClick={handleCashOut}
+                  onClick={() => navigate(createPageUrl("Wallet"))}
                   className="bg-white text-green-600 hover:bg-gray-100 font-bold"
-                  disabled={!stats?.pending_payout || stats.pending_payout <= 0}
                 >
                   <Zap className="w-4 h-4 mr-2" />
-                  Instant Cash Out
+                  Cash Out
                 </Button>
                 <Button
                   onClick={() => {
@@ -679,7 +696,7 @@ export default function DriverHub() {
           {/* Today Stats */}
           <TabsContent value="today" className="space-y-6">
             {/* Earnings Chart */}
-            <EarningsChart />
+            <EarningsChart data={weeklyEarningsData} />
             
             {/* Stats Grid */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -836,7 +853,7 @@ export default function DriverHub() {
 
           {/* Week Stats */}
           <TabsContent value="week" className="space-y-6">
-            <EarningsChart />
+            <EarningsChart data={weeklyEarningsData} />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Card className="bg-white/5 border-white/10">
                 <CardContent className="p-4 text-center">

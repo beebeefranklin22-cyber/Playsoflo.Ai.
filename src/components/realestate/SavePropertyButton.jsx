@@ -37,6 +37,9 @@ export default function SavePropertyButton({ property, currentUser, savedPropert
       setShowCollectionPicker(false);
       setNewCollectionName("");
     },
+    onError: (error) => {
+      toast.error("Failed to save property: " + error.message);
+    },
   });
 
   const unsaveMutation = useMutation({
@@ -44,6 +47,9 @@ export default function SavePropertyButton({ property, currentUser, savedPropert
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["saved-properties"] });
       toast.success("Removed from saved");
+    },
+    onError: (error) => {
+      toast.error("Failed to remove property: " + error.message);
     },
   });
 
