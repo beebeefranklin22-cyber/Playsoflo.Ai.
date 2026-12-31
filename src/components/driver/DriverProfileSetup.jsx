@@ -59,7 +59,12 @@ export default function DriverProfileSetup({ currentUser, onComplete }) {
       toast.success("Driver profile updated!");
       if (onComplete) onComplete();
     } catch (error) {
-      toast.error("Failed to update profile");
+      // Was swallowing the real Postgres/Supabase error message, leaving
+      // every failure indistinguishable from any other ("Failed to update
+      // profile") -- surface the actual reason so a real failure can be
+      // diagnosed instead of guessed at.
+      console.error("Driver profile update failed:", error);
+      toast.error("Failed to update profile: " + (error.message || "Unknown error"));
     }
   };
 
