@@ -55,6 +55,7 @@ export default function RealEstate() {
   const [selectedListingType, setSelectedListingType] = useState("all");
   const [selectedProperty, setSelectedProperty] = useState(null);
   const [searchLocation, setSearchLocation] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [bookingProperty, setBookingProperty] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
@@ -117,6 +118,7 @@ export default function RealEstate() {
       setLocationCity(searchLocation.trim());
 
       // Geocode for map view
+      setIsSearching(true);
       try {
         const response = await fetch(
           `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchLocation)}`
@@ -129,6 +131,8 @@ export default function RealEstate() {
         }
       } catch (error) {
         console.error("Geocoding error:", error);
+      } finally {
+        setIsSearching(false);
       }
       // This used to also call base44.functions.invoke('fetchRealEstateData', ...)
       // here to pull in listings from an external real-estate data provider --
@@ -268,12 +272,12 @@ export default function RealEstate() {
                 className="pl-12 bg-white/10 border-white/20 text-white placeholder-gray-400 h-10 sm:h-12 text-sm sm:text-base"
               />
             </div>
-            <Button 
+            <Button
               type="submit"
-              disabled={fetchPropertiesMutation.isPending}
+              disabled={isSearching}
               className="bg-emerald-500 hover:bg-emerald-600 h-10 sm:h-12 px-4 sm:px-6 w-full sm:w-auto"
             >
-              {fetchPropertiesMutation.isPending ? (
+              {isSearching ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
               ) : (
                 <>
