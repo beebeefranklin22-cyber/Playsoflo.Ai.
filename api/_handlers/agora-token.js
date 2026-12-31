@@ -36,11 +36,16 @@ export default async function handler(req, res) {
     const admin = getSupabaseAdmin();
     const { data: stream } = await admin
       .from('streaming_contents')
-      .select('id, created_by')
+      .select('id, created_by, creator_email')
       .eq('agora_channel_name', channelName)
       .maybeSingle();
 
-    if (stream?.created_by === user.email) {
+    // streaming_contents has two synonym ownership columns -- some
+    // creation paths (GoLiveNowModal.jsx, the main "go live" flow) only
+    // ever set creator_email, never created_by. Checking created_by alone
+    // meant the real stream owner was never granted publish access here,
+    // and so could never actually broadcast on their own stream.
+    if (stream?.created_by === user.email || stream?.creator_email === user.email) {
       role = 'publisher';
     } else if (stream) {
       const { data: coHost } = await admin

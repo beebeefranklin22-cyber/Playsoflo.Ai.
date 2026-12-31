@@ -205,7 +205,17 @@ export default function LivestreamViewer() {
     base44.entities.LivestreamReaction.create({ stream_id: streamId, reaction_type: 'heart', user_email: currentUser.email }).catch(() => {});
   }, [streamId, currentUser]);
 
-  const isStreamCreator = currentUser?.email === stream?.created_by;
+  // streaming_contents has two synonym ownership columns (created_by and
+  // creator_email) depending on which of the ~9 places that create a
+  // stream row populated which one -- GoLiveNowModal.jsx, the actual
+  // "go live" flow, only ever sets creator_email, never created_by. Only
+  // checking created_by meant the real owner was never recognized as the
+  // owner here: no End Stream button, no host view, nothing -- exactly
+  // the state a stuck, un-endable "live" stream is left in. Migration
+  // 0071 also keeps these two columns in sync going forward via a
+  // trigger, but existing call sites that read only one or the other are
+  // still worth fixing directly, same as Streaming.jsx already does.
+  const isStreamCreator = !!currentUser?.email && (currentUser.email === stream?.created_by || currentUser.email === stream?.creator_email);
   // isBroadcaster (set from the ?broadcaster=true URL param GoLiveNowModal
   // appends right after creating a stream) used to be the ONLY thing this
   // page checked before asking Agora for a "host" join role -- so the real
