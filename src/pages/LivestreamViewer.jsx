@@ -351,7 +351,7 @@ export default function LivestreamViewer() {
                 </motion.button>
                 {!isStreamCreator && currentUser && (
                   <>
-                    <motion.button whileTap={{ scale: 0.85 }} onClick={() => setShowMobileTips(v => !v)}
+                    <motion.button whileTap={{ scale: 0.85 }} onClick={() => setShowMobileTips(true)}
                       className="w-12 h-12 bg-gradient-to-br from-yellow-500 to-orange-500 rounded-full flex items-center justify-center shadow-lg">
                       <Gift className="w-5 h-5 text-white" />
                     </motion.button>
@@ -360,10 +360,22 @@ export default function LivestreamViewer() {
                 )}
               </div>
 
-              {showMobileTips && !isStreamCreator && currentUser && (
-                <div className="absolute right-3 bottom-[11.5rem] left-3 z-30 flex flex-col items-end gap-2">
-                  <LiveTippingOverlay streamId={streamId} creatorEmail={stream.created_by} currentUser={currentUser} />
-                </div>
+              {/* Always mounted (not just while the gift modal is open) so
+                  the floating "X sent a gift" notifications and confetti
+                  from OTHER viewers' gifts are visible ambiently, same as
+                  the desktop sidebar. showTriggerRow is off here since the
+                  Gift button above is this view's entry point -- the
+                  modal itself opens full-screen, so it never has to share
+                  cramped space with chat or the action buttons. */}
+              {!isStreamCreator && currentUser && (
+                <LiveTippingOverlay
+                  streamId={streamId}
+                  creatorEmail={stream.created_by}
+                  currentUser={currentUser}
+                  showTriggerRow={false}
+                  open={showMobileTips}
+                  onOpenChange={setShowMobileTips}
+                />
               )}
 
               {isStreamCreator && (
@@ -701,9 +713,11 @@ function MobileOverlayChat({ streamId, isCreator, currentUser }) {
 
   return (
     <>
-      {/* Floating message list — bottom-left, fades at top */}
+      {/* Floating message list — bottom-left, fades at top. Kept clear of
+          the right-side action rail (Heart/Gift/Join) so a long message
+          never visually runs under those buttons. */}
       <div
-        className="absolute left-0 bottom-14 w-full z-10 pointer-events-none"
+        className="absolute left-0 right-20 bottom-14 z-10 pointer-events-none"
         style={{ maxHeight: '55vh' }}
       >
         <div
