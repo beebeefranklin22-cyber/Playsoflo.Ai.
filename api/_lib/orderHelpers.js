@@ -228,6 +228,12 @@ export async function createOrderRow(admin, orderType, ctx) {
   let row;
 
   if (table === 'content_purchases') {
+    // purchase_type 'rent' grants time-limited access (Streaming.jsx) --
+    // access_expires_at is computed here, server-side, from a fixed
+    // constant, and never from a client-supplied timestamp: trusting the
+    // client's own expiry would let a "rental" request simply claim an
+    // expiry decades out and get permanent access for the rental price.
+    const isRental = ctx.purchase_type === 'rent';
     row = {
       content_id: ctx.item_id,
       // Also stamp item_id/item_type (content_purchases carries both
@@ -240,7 +246,8 @@ export async function createOrderRow(admin, orderType, ctx) {
       seller_email: ctx.provider_email,
       amount_usd: ctx.totalAmount,
       price_paid: ctx.totalAmount,
-      purchase_type: orderType === 'subscription' ? 'subscribe' : 'buy',
+      purchase_type: isRental ? 'rent' : (orderType === 'subscription' ? 'subscribe' : 'buy'),
+      access_expires_at: isRental ? new Date(Date.now() + 48 * 3600 * 1000).toISOString() : null,
       payment_method: ctx.paymentMethod,
       payment_intent_id: ctx.paymentIntentId,
       platform_fee: ctx.platformFee,
