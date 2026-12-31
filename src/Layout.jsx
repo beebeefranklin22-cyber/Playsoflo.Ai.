@@ -283,8 +283,9 @@ export default function Layout({ children, currentPageName }) {
 
   const breadcrumbs = breadcrumbMap[currentPageName] || [currentPageName];
 
-  const isFullScreen = location.pathname === createPageUrl("Universe") || 
-                         location.pathname === createPageUrl("explore");
+  const isFullScreen = location.pathname === createPageUrl("Universe") ||
+                         location.pathname === createPageUrl("explore") ||
+                         location.pathname === createPageUrl("LivestreamViewer");
 
   return (
     <ErrorBoundary resetKey={location.pathname}>

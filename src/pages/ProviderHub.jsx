@@ -17,6 +17,7 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { toast } from "sonner";
 import BookingRequestsSection from "../components/provider/BookingRequestsSection";
+import StoreOrdersManager from "../components/inventory/StoreOrdersManager";
 import EarningsSection from "../components/provider/EarningsSection";
 import PerformanceDashboard from "../components/provider/PerformanceDashboard";
 import ProviderChatSection from "../components/provider/ProviderChatSection";
@@ -476,6 +477,7 @@ export default function ProviderHub() {
                   </span>
                 )}
               </TabsTrigger>
+              <TabsTrigger value="orders" className="whitespace-nowrap px-4 text-gray-400 data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg">Orders</TabsTrigger>
               <TabsTrigger value="messages" className="relative whitespace-nowrap px-4 text-gray-400 data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg">
                 Messages
                 {unreadMessages > 0 && (
@@ -516,6 +518,10 @@ export default function ProviderHub() {
           <TabsContent value="requests" className="space-y-6">
             <BookingRequestsSection currentUser={currentUser} />
             <ActiveRentalsManager currentUser={currentUser} />
+          </TabsContent>
+
+          <TabsContent value="orders" className="space-y-6">
+            <StoreOrdersManager currentUser={currentUser} />
           </TabsContent>
 
           <TabsContent value="messages" className="space-y-6">

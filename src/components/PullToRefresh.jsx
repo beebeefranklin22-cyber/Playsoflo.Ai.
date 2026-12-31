@@ -14,16 +14,22 @@ export default function PullToRefresh({ onRefresh, children }) {
     const container = containerRef.current;
     if (!container) return;
 
+    const getScrollTop = () => container.closest('main')?.scrollTop ?? window.scrollY;
+
     const onTouchStart = (e) => {
-      // Only allow pull-to-refresh when scrolled to the very top
-      if (window.scrollY > 0) return;
+      // Only allow pull-to-refresh when scrolled to the very top. The real
+      // scroll container here is Layout's <main> (overflow-y: auto), not
+      // window -- window.scrollY is always 0 in that layout, which used to
+      // make this guard a no-op and let the pull gesture arm on any
+      // upward drag anywhere on the page.
+      if (getScrollTop() > 0) return;
       startY.current = e.touches[0].clientY;
       isPulling.current = false;
     };
 
     const onTouchMove = (e) => {
       if (startY.current === null || isRefreshing) return;
-      if (window.scrollY > 0) {
+      if (getScrollTop() > 0) {
         startY.current = null;
         return;
       }
@@ -80,8 +86,15 @@ export default function PullToRefresh({ onRefresh, children }) {
       )}
       <div
         style={{
-          transform: showIndicator ? `translateY(${isRefreshing ? PULL_THRESHOLD : pullDistance}px)` : 'none',
-          transition: !isPulling.current ? 'transform 0.3s ease' : 'none',
+          // margin-top, not transform: a non-'none' transform on this
+          // wrapper creates a new containing block for any
+          // position:fixed descendant in `children` (e.g. a page's own
+          // fixed header), so that header would stop being fixed to the
+          // viewport and instead scroll/slide with this wrapper -- which
+          // is exactly what made fixed page headers appear to vanish
+          // while a pull gesture was (mis-)armed.
+          marginTop: showIndicator ? (isRefreshing ? PULL_THRESHOLD : pullDistance) : 0,
+          transition: !isPulling.current ? 'margin-top 0.3s ease' : 'none',
         }}
       >
         {children}

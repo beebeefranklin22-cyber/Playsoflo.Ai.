@@ -73,22 +73,15 @@ export default function EcommerceOrderModal({ item, currentUser, onClose, onSucc
   const finalizeOrder = async (newOrderId, paymentIntentId) => {
     setOrderId(newOrderId);
 
-    // Dispatch delivery / fulfillment
-    try {
-      const dispatchFn = item.itemType === "inventory_product" ? "dispatchInventoryDelivery" : "dispatchProductOrder";
-      await base44.functions.invoke(dispatchFn, {
-        order_id: newOrderId,
-        item_title: item.title,
-        provider_email: providerEmail,
-        delivery_address: fullAddress,
-        quantity,
-        price: total,
-        payment_intent_id: paymentIntentId,
-        pickup: form.delivery_type === "pickup",
-      });
-    } catch (e) {
-      console.error("Dispatch error (non-fatal):", e);
-    }
+    // This used to call dispatchInventoryDelivery/dispatchProductOrder here
+    // -- a Supabase Edge Function that was never deployed (no
+    // supabase/functions/ directory exists in this repo at all) and, for
+    // regular marketplace items, a client wrapper (dispatchProductOrder)
+    // that didn't even exist. Both always failed; removed rather than left
+    // as dead calls that only logged a swallowed error on every order.
+    // There's no real driver-auto-dispatch for marketplace/store product
+    // orders yet -- the seller notification below is the real fulfillment
+    // signal today.
 
     // Notifications
     try {
@@ -117,6 +110,12 @@ export default function EcommerceOrderModal({ item, currentUser, onClose, onSucc
 
   const checkoutBody = (extra) => ({
     order_type: "product_order",
+    // Distinguishes an inventory_products-sourced order from a regular
+    // marketplace_items one -- StoreOrdersManager.jsx (the store owner's
+    // order dashboard) filters on this to find its own orders. Without it,
+    // every order looked identical and a store's Orders tab could never
+    // show anything a customer actually bought.
+    item_type: item.itemType === "inventory_product" ? "inventory" : "marketplace",
     amount: subtotal,
     provider_email: providerEmail,
     provider_name: item.provider_name,
@@ -402,7 +401,7 @@ export default function EcommerceOrderModal({ item, currentUser, onClose, onSucc
                 <h3 className="text-white font-bold text-lg">Secure Payment</h3>
                 <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-3 text-sm text-blue-300 flex items-center gap-2">
                   <Shield className="w-4 h-4 flex-shrink-0" />
-                  <span>Payment is verified server-side. Seller is notified instantly. Driver dispatched for delivery.</span>
+                  <span>Payment is verified server-side. Seller is notified instantly to prepare your order.</span>
                 </div>
 
                 {!clientSecret && (
@@ -499,7 +498,7 @@ export default function EcommerceOrderModal({ item, currentUser, onClose, onSucc
                 </div>
                 <h3 className="text-2xl font-bold text-white">Order Confirmed!</h3>
                 <p className="text-gray-300">
-                  <strong>{item.provider_name}</strong> has been notified. {form.delivery_type === "delivery" ? "A driver will be assigned for delivery." : "Your item will be ready for pickup."}
+                  <strong>{item.provider_name}</strong> has been notified. {form.delivery_type === "delivery" ? "They will arrange delivery and keep you posted." : "Your item will be ready for pickup."}
                 </p>
                 <div className="bg-white/5 border border-white/10 rounded-xl p-4 text-left text-sm space-y-2">
                   <Row label="Item" value={`${item.title} x${quantity}`} />

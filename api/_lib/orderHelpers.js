@@ -228,6 +228,12 @@ export async function createOrderRow(admin, orderType, ctx) {
   let row;
 
   if (table === 'content_purchases') {
+    // purchase_type 'rent' grants time-limited access (Streaming.jsx) --
+    // access_expires_at is computed here, server-side, from a fixed
+    // constant, and never from a client-supplied timestamp: trusting the
+    // client's own expiry would let a "rental" request simply claim an
+    // expiry decades out and get permanent access for the rental price.
+    const isRental = ctx.purchase_type === 'rent';
     row = {
       content_id: ctx.item_id,
       // Also stamp item_id/item_type (content_purchases carries both
@@ -240,7 +246,8 @@ export async function createOrderRow(admin, orderType, ctx) {
       seller_email: ctx.provider_email,
       amount_usd: ctx.totalAmount,
       price_paid: ctx.totalAmount,
-      purchase_type: orderType === 'subscription' ? 'subscribe' : 'buy',
+      purchase_type: isRental ? 'rent' : (orderType === 'subscription' ? 'subscribe' : 'buy'),
+      access_expires_at: isRental ? new Date(Date.now() + 48 * 3600 * 1000).toISOString() : null,
       payment_method: ctx.paymentMethod,
       payment_intent_id: ctx.paymentIntentId,
       platform_fee: ctx.platformFee,
@@ -388,12 +395,16 @@ export async function createOrderRow(admin, orderType, ctx) {
       pass_perks: isPass ? (ctx.pass_perks || []) : null,
     };
   } else {
-    // orders (product_order) share this generic shape
+    // orders (product_order) share this generic shape. order_type here
+    // distinguishes which catalog an item_id came from (marketplace_items
+    // vs inventory_products) -- StoreOrdersManager.jsx filters on this to
+    // show a store owner only their own inventory-sourced orders.
     row = {
       customer_email: ctx.customerEmail,
       provider_email: ctx.provider_email,
       item_id: ctx.item_id,
       item_title: ctx.item_title,
+      order_type: ctx.item_type || 'marketplace',
       quantity: ctx.quantity || 1,
       subtotal: ctx.itemSubtotal,
       platform_fee: ctx.platformFee,
@@ -428,4 +439,17 @@ export async function createOrderRow(admin, orderType, ctx) {
   }
 
   return { id: data.id, row: data };
+}
+
+// Best-effort stock decrement for an inventory_products-sourced sale (called
+// after the order row is created, for product_order checkouts tagged
+// item_type: 'inventory'). Guarded server-side (decrement_inventory_stock
+// RPC, migration 0068) so it never takes stock below 0 under concurrent
+// purchases. Not gating payment on this succeeding -- a failed decrement
+// here means the sale still went through correctly, just without a
+// perfectly accurate stock count, rather than money moving with no order
+// created at all.
+export async function decrementInventoryStock(admin, itemId, quantity) {
+  const { error } = await admin.rpc('decrement_inventory_stock', { p_item_id: itemId, p_quantity: quantity });
+  if (error) console.error('Failed to decrement stock for', itemId, error);
 }

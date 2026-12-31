@@ -1,7 +1,7 @@
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { requireUser } from '../_lib/auth.js';
 import { createPaymentIntent, retrievePaymentIntent } from '../_lib/stripe.js';
-import { PLATFORM_FEE_RATES, createOrderRow, checkTicketCapacity, round2, cleanError, creditAffiliateCommission, consumeVerifiedPaymentIntent } from '../_lib/orderHelpers.js';
+import { PLATFORM_FEE_RATES, createOrderRow, checkTicketCapacity, round2, cleanError, creditAffiliateCommission, consumeVerifiedPaymentIntent, decrementInventoryStock } from '../_lib/orderHelpers.js';
 
 // Backs processUnifiedCheckout, the core booking/purchase flow used by
 // UnifiedBookingModal (and FoodCart, TicketPurchaseModal) for every
@@ -68,6 +68,17 @@ export default async function handler(req, res) {
       await checkTicketCapacity(admin, body.item_id, Number(body.quantity) || 1);
     }
 
+    // Same idea for an inventory_products-sourced Buy Now purchase: reject
+    // before charging if the store doesn't actually have enough stock,
+    // rather than taking payment for something that can't be fulfilled.
+    if (orderType === 'product_order' && body.item_type === 'inventory') {
+      const { data: invProduct } = await admin.from('inventory_products').select('stock_quantity, track_inventory').eq('id', body.item_id).maybeSingle();
+      const qty = Number(body.quantity) || 1;
+      if (invProduct?.track_inventory && (invProduct.stock_quantity || 0) < qty) {
+        return res.status(400).json({ error: `Only ${invProduct.stock_quantity || 0} left in stock` });
+      }
+    }
+
     if (body.payment_method === 'wallet') {
       const { error: moveError } = await admin.rpc('wallet_move', {
         p_from_email: user.email,
@@ -87,6 +98,9 @@ export default async function handler(req, res) {
         paymentMethod: 'wallet',
         paymentIntentId: null,
       });
+      if (orderType === 'product_order' && body.item_type === 'inventory') {
+        await decrementInventoryStock(admin, body.item_id, body.quantity || 1);
+      }
       await creditAffiliateCommission(admin, { buyerEmail: user.email, platformFee, orderType, orderValue: totalAmount, referenceId: order.id });
       return res.status(200).json({
         success: true, order_id: order.id,
@@ -120,6 +134,9 @@ export default async function handler(req, res) {
           paymentMethod: 'stripe',
           paymentIntentId: intent.id,
         });
+        if (orderType === 'product_order' && body.item_type === 'inventory') {
+          await decrementInventoryStock(admin, body.item_id, body.quantity || 1);
+        }
         await creditAffiliateCommission(admin, { buyerEmail: user.email, platformFee, orderType, orderValue: totalAmount, referenceId: order.id });
         return res.status(200).json({
           success: true, order_id: order.id,

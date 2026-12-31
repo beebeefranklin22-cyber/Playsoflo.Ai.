@@ -1,7 +1,7 @@
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { requireUser } from '../_lib/auth.js';
 import { createPaymentIntent, retrievePaymentIntent } from '../_lib/stripe.js';
-import { PLATFORM_FEE_RATES, createOrderRow, round2, cleanError, creditAffiliateCommission, consumeVerifiedPaymentIntent } from '../_lib/orderHelpers.js';
+import { PLATFORM_FEE_RATES, createOrderRow, round2, cleanError, creditAffiliateCommission, consumeVerifiedPaymentIntent, decrementInventoryStock } from '../_lib/orderHelpers.js';
 
 // Checks out everything currently in the caller's `carts` table (added via
 // AddToCartButton / src/pages/Cart.jsx) in one purchase, possibly spanning
@@ -58,24 +58,49 @@ export default async function handler(req, res) {
     if (listingsError) throw listingsError;
     const listingById = new Map((listings || []).map((l) => [l.id, l]));
 
+    // AddToCartButton (via Marketplace.jsx) also lets a shopper cart an
+    // inventory_products-sourced item -- this used to only ever look in
+    // marketplace_items, so any such cart item always failed checkout with
+    // "is no longer available" even though it very much was. Look up
+    // whatever marketplace_items didn't find in inventory_products too.
+    const unresolvedIds = cartRows.map((r) => r.item_id).filter((id) => !listingById.has(id));
+    const inventoryById = new Map();
+    if (unresolvedIds.length > 0) {
+      const { data: invItems, error: invError } = await admin
+        .from('inventory_products')
+        .select('id, base_price, sale_price, is_on_sale, owner_email, stock_quantity, track_inventory')
+        .in('id', unresolvedIds);
+      if (invError) throw invError;
+      for (const p of invItems || []) inventoryById.set(p.id, p);
+    }
+
     const lineItems = cartRows.map((row) => {
       const listing = listingById.get(row.item_id);
-      if (!listing) {
+      const invProduct = !listing ? inventoryById.get(row.item_id) : null;
+      if (!listing && !invProduct) {
         throw new Error(`Cart item "${row.item_name || row.item_id}" is no longer available`);
       }
-      const providerEmail = listing.provider_email || listing.seller_email || listing.created_by;
+      const price = listing
+        ? listing.price
+        : (invProduct.is_on_sale && invProduct.sale_price ? invProduct.sale_price : invProduct.base_price);
+      const providerEmail = listing
+        ? (listing.provider_email || listing.seller_email || listing.created_by)
+        : invProduct.owner_email;
       if (!providerEmail) {
         throw new Error(`Cart item "${row.item_name || row.item_id}" is missing a provider and can't be checked out`);
       }
       const quantity = row.quantity || 1;
-      const itemSubtotal = round2((listing.price || 0) * quantity);
+      if (invProduct?.track_inventory && (invProduct.stock_quantity || 0) < quantity) {
+        throw new Error(`"${row.item_name || invProduct.id}" only has ${invProduct.stock_quantity || 0} left in stock`);
+      }
+      const itemSubtotal = round2((price || 0) * quantity);
       if (itemSubtotal <= 0) {
         throw new Error(`Cart item "${row.item_name || row.item_id}" has an invalid price`);
       }
       const platformFee = round2(itemSubtotal * feeRate);
       const providerEarnings = round2(itemSubtotal - platformFee);
       const totalAmount = round2(itemSubtotal + platformFee);
-      return { row, providerEmail, quantity, itemSubtotal, platformFee, providerEarnings, totalAmount };
+      return { row, providerEmail, quantity, itemSubtotal, platformFee, providerEarnings, totalAmount, itemType: invProduct ? 'inventory' : 'marketplace' };
     });
 
     const grandTotal = round2(lineItems.reduce((sum, li) => sum + li.totalAmount, 0));
@@ -191,6 +216,7 @@ async function createOrderRows(admin, lineItems, customerEmail, paymentMethod, p
       provider_email: li.providerEmail,
       item_id: li.row.item_id,
       item_title: li.row.item_name,
+      item_type: li.itemType,
       quantity: li.quantity,
       itemSubtotal: li.itemSubtotal,
       platformFee: li.platformFee,
@@ -201,6 +227,9 @@ async function createOrderRows(admin, lineItems, customerEmail, paymentMethod, p
       customer_notes: li.row.notes || null,
     });
     orderIds.push(order.id);
+  }
+  for (const li of lineItems.filter((l) => l.itemType === 'inventory')) {
+    await decrementInventoryStock(admin, li.row.item_id, li.quantity);
   }
   return orderIds;
 }

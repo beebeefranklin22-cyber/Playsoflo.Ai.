@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import PageWrapper from "@/components/PageWrapper";
 import { useQuery } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
-import { secureBalanceUpdate } from "@/functions/secureBalanceUpdate";
+import { processUnifiedCheckout } from "@/functions/processUnifiedCheckout";
 import {
   Play, Tv, Gamepad2, Music, Radio,
   TrendingUp, Users, Sparkles, Film, SlidersHorizontal,
@@ -353,33 +353,31 @@ export default function Streaming() {
     setProcessing(true);
     try {
       const price = purchaseType === "rent" ? selectedContent.rental_price_usd : selectedContent.price_usd;
-      if ((currentUser.balance_usd || 0) < price) { toast.error("Insufficient balance"); setProcessing(false); return; }
-      const creatorEarnings = price * 0.85;
-      // Atomic transfer: debits the buyer and credits the creator in one
-      // step (a direct cross-user balance write from the client can't work
-      // safely once RLS only allows updating your own profile row).
-      const { data: transferResult } = await secureBalanceUpdate({
+      if ((currentUser.usd_balance || 0) < price) { toast.error("Insufficient balance"); setProcessing(false); return; }
+      // This used to debit/credit via secureBalanceUpdate directly (real,
+      // atomic money movement) and then write ContentPurchase.create +
+      // Payment.create straight from the client -- but authenticated
+      // INSERT on both content_purchases and payments was revoked
+      // (0004_lock_down_money_tables.sql / 0019). Both writes always
+      // threw, after the money had already moved: the buyer was charged,
+      // the creator was paid, but no purchase record was ever created, so
+      // the buyer never actually got access to what they paid for.
+      // processUnifiedCheckout (order_type: 'digital_product') does the
+      // whole thing as one real, secure transaction, and its
+      // purchase_type: 'rent' is what tells the server to set a real,
+      // server-computed 48-hour access_expires_at instead of trusting
+      // whatever this page used to compute and send up itself.
+      const { data } = await processUnifiedCheckout({
+        order_type: "digital_product",
         amount: price,
-        credit_amount: creatorEarnings,
-        recipient_email: selectedContent.creator_email,
-        reference_type: 'content_purchase',
-        reference_id: selectedContent.id,
-        memo: `${purchaseType === "rent" ? "Rental" : "Purchase"}: ${selectedContent.title}`,
+        provider_email: selectedContent.creator_email,
+        provider_name: selectedContent.creator_name,
+        item_id: selectedContent.id,
+        item_title: selectedContent.title,
+        purchase_type: purchaseType,
+        payment_method: "wallet",
       });
-      if (!transferResult?.success) throw new Error(transferResult?.error || 'Payment failed');
-      const expiresAt = purchaseType === "rent" ? new Date(Date.now() + 48 * 3600000).toISOString() : null;
-      await base44.entities.ContentPurchase.create({
-        content_id: selectedContent.id, buyer_email: currentUser.email,
-        creator_email: selectedContent.creator_email, amount_usd: price,
-        purchase_type: purchaseType, payment_method: "wallet", access_expires_at: expiresAt,
-        platform_fee: price * 0.15, creator_earnings: creatorEarnings
-      });
-      await base44.entities.Payment.create({
-        amount_usd: price, amount_rri: 0, method: "wallet", status: "completed",
-        reference_type: "other", sender_email: currentUser.email,
-        recipient_email: selectedContent.creator_email,
-        memo: `${purchaseType === "rent" ? "Rental" : "Purchase"}: ${selectedContent.title}`
-      });
+      if (data?.error) throw new Error(data.error);
       await base44.entities.Notification.create({
         recipient_email: selectedContent.creator_email, type: "payment_received",
         title: "Content Purchase",
@@ -1319,7 +1317,7 @@ export default function Streaming() {
 
             <div className="flex items-center justify-between text-sm text-gray-400 mb-4 bg-white/5 rounded-xl p-3">
               <span>Your balance</span>
-              <span className="text-white font-bold">${(currentUser?.balance_usd || 0).toFixed(2)}</span>
+              <span className="text-white font-bold">${(currentUser?.usd_balance || 0).toFixed(2)}</span>
             </div>
 
             <Button onClick={handlePurchase} disabled={processing} className="w-full bg-gradient-to-r from-purple-600 to-pink-600 h-12 font-bold">

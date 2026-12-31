@@ -53,6 +53,7 @@ export default function LivestreamViewer() {
   const [showHostPanel, setShowHostPanel] = useState(false);
   const [showClipCreator, setShowClipCreator] = useState(false);
   const [isStreamPaused, setIsStreamPaused] = useState(false);
+  const [showMobileTips, setShowMobileTips] = useState(false);
 
   // Init
   useEffect(() => {
@@ -316,9 +317,21 @@ export default function LivestreamViewer() {
                   <Heart className="w-5 h-5 text-white" />
                 </motion.button>
                 {!isStreamCreator && currentUser && (
-                  <JoinRequestButton streamId={streamId} currentUser={currentUser} isCreator={false} />
+                  <>
+                    <motion.button whileTap={{ scale: 0.85 }} onClick={() => setShowMobileTips(v => !v)}
+                      className="w-12 h-12 bg-gradient-to-br from-yellow-500 to-orange-500 rounded-full flex items-center justify-center shadow-lg">
+                      <Gift className="w-5 h-5 text-white" />
+                    </motion.button>
+                    <JoinRequestButton streamId={streamId} currentUser={currentUser} isCreator={false} />
+                  </>
                 )}
               </div>
+
+              {showMobileTips && !isStreamCreator && currentUser && (
+                <div className="absolute right-3 bottom-[11.5rem] left-3 z-30 flex flex-col items-end gap-2">
+                  <LiveTippingOverlay streamId={streamId} creatorEmail={stream.created_by} currentUser={currentUser} />
+                </div>
+              )}
 
               {isStreamCreator && (
                 <div className="absolute top-3 right-3 z-20">
