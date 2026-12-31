@@ -72,14 +72,17 @@ export default function DeliveryTrackingModal({ delivery, currentUser, onClose }
             </div>
           )}
 
-          {/* Live GPS Tracking */}
-          {(liveDelivery.status === 'in_transit' || liveDelivery.status === 'picked_up') && liveDelivery.driver_location && (
+          {/* Live GPS Tracking -- current_location/location_updated_at are
+              the real delivery_orders columns (migration 0005); the driver
+              side (updateDriverLocation.js) writes those, so the customer
+              side needs to read the same names, not driver_location. */}
+          {(liveDelivery.status === 'in_transit' || liveDelivery.status === 'picked_up') && liveDelivery.current_location && (
             <div className="mb-6">
               <h3 className="text-white font-bold mb-3 flex items-center gap-2">
                 <Navigation className="w-5 h-5 text-blue-400" />
                 Live GPS Tracking
               </h3>
-              <LiveGPSTracking delivery={liveDelivery} driverLocation={liveDelivery.driver_location} />
+              <LiveGPSTracking delivery={liveDelivery} driverLocation={liveDelivery.current_location} />
             </div>
           )}
 

@@ -95,35 +95,24 @@ export default function DeliveryDriverHub() {
 
   const acceptOrderMutation = useMutation({
     mutationFn: async (orderId) => {
-      await base44.entities.DeliveryOrder.update(orderId, {
-        driver_email: currentUser.email,
-        status: 'driver_assigned',
-        tracking_updates: [
-          ...(selectedOrder.tracking_updates || []),
-          {
-            timestamp: new Date().toISOString(),
-            status: 'driver_assigned',
-            message: 'Driver accepted delivery',
-            location: selectedOrder.pickup_address
-          }
-        ]
-      });
-
-      // Notify sender
-      await base44.entities.Notification.create({
-        recipient_email: selectedOrder.sender_email,
-        type: 'system_alert',
-        title: '🚚 Driver Assigned',
-        message: `A driver has been assigned to your delivery #${selectedOrder.order_number?.substring(0, 8)}`,
-        reference_type: 'delivery',
-        reference_id: orderId
-      });
+      // Was a plain client-side DeliveryOrder.update() with no guard on
+      // status/driver_email -- two drivers tapping Accept on the same
+      // order at once could both "win" it. acceptDelivery is a secure,
+      // atomic server-side claim (same pattern as ride acceptance).
+      const { data } = await base44.functions.invoke('acceptDelivery', { order_id: orderId });
+      if (data?.error) throw new Error(data.error);
+      return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['available-deliveries'] });
       queryClient.invalidateQueries({ queryKey: ['my-active-deliveries'] });
       setSelectedOrder(null);
       toast.success('✅ Delivery accepted!');
+    },
+    onError: (err) => {
+      toast.error(err.message || 'This delivery is no longer available');
+      queryClient.invalidateQueries({ queryKey: ['available-deliveries'] });
+      setSelectedOrder(null);
     }
   });
 

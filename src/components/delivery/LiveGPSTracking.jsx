@@ -192,8 +192,8 @@ export default function LiveGPSTracking({ delivery, driverLocation }) {
 
       {driverLocation && (
         <p className="text-gray-400 text-xs text-center">
-          Last updated: {delivery.driver_location_updated_at 
-            ? new Date(delivery.driver_location_updated_at).toLocaleTimeString() 
+          Last updated: {delivery.location_updated_at
+            ? new Date(delivery.location_updated_at).toLocaleTimeString()
             : 'Just now'}
         </p>
       )}
