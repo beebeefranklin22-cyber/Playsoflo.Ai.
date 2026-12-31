@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { requireUser } from '../_lib/auth.js';
 import { retrievePaymentIntent, retrieveConnectedAccount, createConnectTransfer, createConnectPayout } from '../_lib/stripe.js';
 import { CREDIT_FEE_RATES } from '../_lib/orderHelpers.js';
+import { getGiftById } from '../_lib/giftCatalog.js';
 
 // Backs secureBalanceUpdate (action: 'transfer'), processWithdrawal
 // (action: 'withdraw'), and payMoneyRequest (action: 'pay_request'). All
@@ -34,7 +35,7 @@ export default async function handler(req, res) {
       return res.status(200).json(await handlePayRequest(admin, user, req.body));
     }
     if (action === 'credit_from_payment') {
-      return res.status(200).json(await handleCreditFromPayment(admin, req.body));
+      return res.status(200).json(await handleCreditFromPayment(admin, user, req.body));
     }
     if (action === 'purchase') {
       return res.status(200).json(await handlePurchase(admin, user, req.body));
@@ -218,7 +219,7 @@ async function handlePayRequest(admin, user, body) {
 // to recipient_email. Re-verifies the PaymentIntent with Stripe itself
 // (never trusts the client's amount or success claim) and is idempotent
 // on payment_intent_id so a retry or double-click can't double-credit.
-async function handleCreditFromPayment(admin, { payment_intent_id, recipient_email, reference_type, booking_id }) {
+async function handleCreditFromPayment(admin, user, { payment_intent_id, recipient_email, reference_type, booking_id, stream_id, message, gift_id }) {
   if (!payment_intent_id) throw new Error('payment_intent_id is required');
   if (!recipient_email) throw new Error('recipient_email is required');
 
@@ -279,6 +280,35 @@ async function handleCreditFromPayment(admin, { payment_intent_id, recipient_ema
   // re-verified, never trusted from the client's own follow-up write.
   if (reference_type === 'travel_booking' && booking_id) {
     await markTravelBookingPaid(admin, booking_id, payment_intent_id);
+  }
+
+  // The tip_transactions row for a livestream gift/tip is written here,
+  // server-side, with the admin client (bypasses RLS) -- not by the client
+  // itself. tipper_email comes from the verified auth token, never a
+  // request-body field; amount_usd is the real grossAmount Stripe
+  // confirmed was charged, never anything the client claims. A gift_id is
+  // only recorded as the gift someone "sent" if its real catalog price
+  // actually matches what was charged -- otherwise it's recorded as a
+  // plain tip for the real amount, never a mismatched/fictional gift.
+  if (reference_type === 'livestream_tip' && stream_id) {
+    const gift = gift_id ? getGiftById(gift_id) : null;
+    const giftMatchesCharge = gift && gift.price === grossAmount;
+    const { data: tipperProfile } = await admin.from('profiles').select('full_name, username').eq('email', user.email).maybeSingle();
+    const { error: tipError } = await admin.from('tip_transactions').insert({
+      creator_email: recipient_email,
+      tipper_email: user.email,
+      tipper_name: tipperProfile?.full_name || null,
+      tipper_username: tipperProfile?.username || null,
+      amount_usd: grossAmount,
+      message: typeof message === 'string' ? message.slice(0, 80) : null,
+      content_id: stream_id,
+      is_livestream_tip: true,
+      payment_intent_id,
+      status: 'completed',
+      gift_id: giftMatchesCharge ? gift.id : null,
+      gift_name: giftMatchesCharge ? gift.name : null,
+    });
+    if (tipError) console.error('Failed to record livestream tip for', payment_intent_id, tipError);
   }
 
   return { success: true, credited: creditAmount };

@@ -3,21 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Gift, Heart, Star, Zap, DollarSign, X, Sparkles, Crown, Send } from "lucide-react";
+import { Gift, X, Sparkles, Send } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import StripePaymentForm from "../payment/StripePaymentForm";
 import { creditWalletFromPayment } from "@/functions/creditWalletFromPayment";
+import { GIFT_CATALOG, getGiftById } from "@/lib/giftCatalog";
 
-const QUICK_TIPS = [
-  { amount: 5,   label: "$5",   icon: Heart,    gradient: "from-pink-500 to-rose-500",    emoji: "💗" },
-  { amount: 10,  label: "$10",  icon: Star,     gradient: "from-yellow-500 to-amber-500", emoji: "⭐" },
-  { amount: 25,  label: "$25",  icon: Gift,     gradient: "from-purple-500 to-violet-600",emoji: "🎁" },
-  { amount: 50,  label: "$50",  icon: Zap,      gradient: "from-blue-500 to-cyan-500",   emoji: "⚡" },
-  { amount: 100, label: "$100", icon: Crown,    gradient: "from-orange-500 to-red-500",  emoji: "👑" },
-];
-
-// Floating tip notification that flies up and fades out
+// Floating gift notification that flies up and fades out
 function TipBubble({ tip, onDone }) {
   return (
     <motion.div
@@ -32,7 +25,9 @@ function TipBubble({ tip, onDone }) {
         <span className="text-lg">{tip.emoji}</span>
         <div className="flex flex-col leading-tight">
           <span className="font-bold text-sm">{tip.tipper}</span>
-          <span className="text-xs text-yellow-100">tipped <span className="font-bold">${tip.amount}</span></span>
+          <span className="text-xs text-yellow-100">
+            sent a <span className="font-bold">{tip.giftName || "tip"}</span> (${tip.amount})
+          </span>
         </div>
         {tip.message && (
           <span className="text-xs text-yellow-100 italic max-w-[120px] truncate border-l border-yellow-400/50 pl-2">
@@ -77,7 +72,7 @@ function ConfettiBurst({ active }) {
 export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser }) {
   const queryClient = useQueryClient();
   const [showModal, setShowModal] = useState(false);
-  const [selectedAmount, setSelectedAmount] = useState(5);
+  const [selectedGiftId, setSelectedGiftId] = useState(GIFT_CATALOG[0].id);
   const [customAmount, setCustomAmount] = useState("");
   const [message, setMessage] = useState("");
   const [step, setStep] = useState("select"); // "select" | "pay"
@@ -92,12 +87,14 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
       if (event.type === "create" && event.data?.content_id === streamId) {
         const d = event.data;
         const tipAmt = d.amount_usd || 0;
+        const gift = d.gift_id ? getGiftById(d.gift_id) : null;
         const tipItem = {
           id: d.id || Date.now(),
           amount: tipAmt,
           message: d.message,
           tipper: d.tipper_username || d.tipper_name || "Anonymous",
-          emoji: QUICK_TIPS.find(t => t.amount === tipAmt)?.emoji || "💰",
+          giftName: d.gift_name || gift?.name,
+          emoji: gift?.emoji || "💰",
         };
         setRecentTips(prev => [tipItem, ...prev].slice(0, 6));
         if (tipAmt >= 50) {
@@ -109,11 +106,12 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
     return () => unsubscribe();
   }, [streamId]);
 
-  const finalAmount = customAmount ? parseFloat(customAmount) : selectedAmount;
+  const selectedGift = customAmount ? null : getGiftById(selectedGiftId);
+  const finalAmount = customAmount ? parseFloat(customAmount) : (selectedGift?.price || 0);
 
-  const openModal = (amount = null) => {
-    setSelectedAmount(amount || 5);
-    setCustomAmount(amount ? "" : "");
+  const openModal = () => {
+    setSelectedGiftId(GIFT_CATALOG[0].id);
+    setCustomAmount("");
     setMessage("");
     setStep("select");
     setShowModal(true);
@@ -121,28 +119,20 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
 
   const handlePaymentSuccess = async (paymentIntentId) => {
     try {
-      await base44.entities.TipTransaction.create({
-        creator_email: creatorEmail,
-        tipper_email: currentUser.email,
-        tipper_name: currentUser.full_name,
-        tipper_username: currentUser.username,
-        amount_usd: finalAmount,
-        message: message || `$${finalAmount} tip! 🎉`,
-        content_id: streamId,
-        is_livestream_tip: true,
-        payment_intent_id: paymentIntentId,
-      });
-
-      // Credit the creator's wallet. The server re-verifies the payment
-      // with Stripe itself and computes the amount from what was actually
-      // charged — never from finalAmount, which is only a client-side
-      // display value at this point.
+      // The server re-verifies the payment with Stripe itself, computes the
+      // real amount from what was actually charged, and writes the
+      // tip_transactions record itself (never trusting this client-side
+      // call for the amount, the sender's identity, or which gift was
+      // "sent") -- see handleCreditFromPayment in api/_handlers/wallet.js.
       let creditFailed = false;
       try {
         await creditWalletFromPayment({
           payment_intent_id: paymentIntentId,
           recipient_email: creatorEmail,
           reference_type: 'livestream_tip',
+          stream_id: streamId,
+          message: message || null,
+          gift_id: selectedGift?.id || null,
         });
       } catch (creditError) {
         console.error('Failed to credit creator for tip:', creditError);
@@ -153,7 +143,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
       if (creditFailed) {
         toast.error(`Tip charged, but crediting the creator failed. Please contact support with reference: ${paymentIntentId}`);
       } else {
-        toast.success(`🎉 $${finalAmount} tip sent!`);
+        toast.success(`🎉 ${selectedGift ? `${selectedGift.name} sent!` : `$${finalAmount} tip sent!`}`);
       }
       queryClient.invalidateQueries({ queryKey: ["tips"] });
       setShowModal(false);
@@ -164,30 +154,30 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
 
   return (
     <>
-      {/* Quick tip buttons row */}
+      {/* Quick gift buttons row */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {QUICK_TIPS.slice(0, 4).map((tip) => (
+        {GIFT_CATALOG.slice(0, 4).map((gift) => (
           <motion.button
-            key={tip.amount}
+            key={gift.id}
             whileTap={{ scale: 0.9 }}
             whileHover={{ scale: 1.05 }}
-            onClick={() => openModal(tip.amount)}
+            onClick={() => { setSelectedGiftId(gift.id); setCustomAmount(""); setStep("select"); setShowModal(true); }}
             disabled={!currentUser}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r ${tip.gradient} text-white text-xs font-bold shadow-lg disabled:opacity-40 disabled:cursor-not-allowed`}
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r ${gift.gradient} text-white text-xs font-bold shadow-lg disabled:opacity-40 disabled:cursor-not-allowed`}
           >
-            <tip.icon className="w-3.5 h-3.5" />
-            {tip.label}
+            <span>{gift.emoji}</span>
+            ${gift.price}
           </motion.button>
         ))}
         <motion.button
           whileTap={{ scale: 0.9 }}
           whileHover={{ scale: 1.05 }}
-          onClick={() => openModal(null)}
+          onClick={openModal}
           disabled={!currentUser}
           className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold disabled:opacity-40"
         >
           <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
-          Custom
+          Gifts
         </motion.button>
       </div>
 
@@ -198,8 +188,8 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
           animate={{ opacity: 1, scale: 1 }}
           className="flex items-center gap-1 text-xs text-green-400 font-semibold"
         >
-          <DollarSign className="w-3 h-3" />
-          You've tipped ${sessionTotal} this stream
+          <Gift className="w-3 h-3" />
+          You've sent ${sessionTotal} in gifts this stream
         </motion.div>
       )}
 
@@ -221,7 +211,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
         <ConfettiBurst active={confetti} />
       </div>
 
-      {/* Tip Modal */}
+      {/* Gift Modal */}
       <AnimatePresence>
         {showModal && (
           <motion.div
@@ -247,7 +237,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                       <Gift className="w-6 h-6 text-white" />
                     </div>
                     <div>
-                      <h3 className="text-white font-bold text-lg">Send a Tip</h3>
+                      <h3 className="text-white font-bold text-lg">Send a Gift</h3>
                       <p className="text-white/70 text-sm">Support the creator directly</p>
                     </div>
                   </div>
@@ -265,23 +255,24 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
               <div className="p-5 space-y-4">
                 {step === "select" ? (
                   <>
-                    {/* Preset amounts */}
+                    {/* Gift grid */}
                     <div>
-                      <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider mb-2">Quick Amounts</p>
-                      <div className="grid grid-cols-5 gap-2">
-                        {QUICK_TIPS.map((tip) => (
+                      <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider mb-2">Gifts</p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {GIFT_CATALOG.map((gift) => (
                           <motion.button
-                            key={tip.amount}
+                            key={gift.id}
                             whileTap={{ scale: 0.92 }}
-                            onClick={() => { setSelectedAmount(tip.amount); setCustomAmount(""); }}
+                            onClick={() => { setSelectedGiftId(gift.id); setCustomAmount(""); }}
                             className={`flex flex-col items-center gap-1 p-3 rounded-2xl font-bold text-sm transition border-2 ${
-                              selectedAmount === tip.amount && !customAmount
-                                ? `bg-gradient-to-br ${tip.gradient} border-transparent text-white shadow-lg`
+                              selectedGiftId === gift.id && !customAmount
+                                ? `bg-gradient-to-br ${gift.gradient} border-transparent text-white shadow-lg`
                                 : "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10"
                             }`}
                           >
-                            <span className="text-lg">{tip.emoji}</span>
-                            <span className="text-xs">${tip.amount}</span>
+                            <span className="text-2xl">{gift.emoji}</span>
+                            <span className="text-xs">{gift.name}</span>
+                            <span className="text-xs opacity-80">${gift.price}</span>
                           </motion.button>
                         ))}
                       </div>
@@ -289,7 +280,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
 
                     {/* Custom amount */}
                     <div>
-                      <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider mb-2">Custom Amount</p>
+                      <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider mb-2">Custom Tip</p>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold">$</span>
                         <Input
@@ -297,7 +288,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                           min="1"
                           placeholder="Enter amount..."
                           value={customAmount}
-                          onChange={e => { setCustomAmount(e.target.value); setSelectedAmount(null); }}
+                          onChange={e => setCustomAmount(e.target.value)}
                           className="pl-7 bg-white/5 border-white/15 text-white placeholder:text-gray-600 text-center text-lg font-bold focus:border-purple-500"
                         />
                       </div>
@@ -320,7 +311,9 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
 
                     {/* Summary */}
                     <div className="bg-white/5 rounded-2xl p-4 flex items-center justify-between">
-                      <span className="text-gray-400 text-sm">You're sending</span>
+                      <span className="text-gray-400 text-sm">
+                        {selectedGift ? `Sending ${selectedGift.emoji} ${selectedGift.name}` : "You're sending"}
+                      </span>
                       <span className="text-white text-2xl font-bold">${finalAmount || "—"}</span>
                     </div>
 
@@ -329,7 +322,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                       disabled={!finalAmount || finalAmount < 1}
                       className="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 py-5 text-base font-bold rounded-2xl"
                     >
-                      <DollarSign className="w-5 h-5 mr-2" />
+                      <Gift className="w-5 h-5 mr-2" />
                       Continue to Payment
                     </Button>
                   </>
@@ -337,8 +330,11 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                   <>
                     {/* Payment summary */}
                     <div className="bg-gradient-to-r from-purple-500/20 to-pink-500/20 border border-purple-500/30 rounded-2xl p-4 text-center">
-                      <p className="text-gray-400 text-sm">Tipping</p>
-                      <p className="text-white text-4xl font-black">${finalAmount}</p>
+                      <p className="text-gray-400 text-sm">{selectedGift ? "Sending" : "Tipping"}</p>
+                      <p className="text-white text-4xl font-black">
+                        {selectedGift ? <>{selectedGift.emoji} {selectedGift.name}</> : `$${finalAmount}`}
+                      </p>
+                      {selectedGift && <p className="text-gray-400 text-sm mt-1">${finalAmount}</p>}
                       {message && <p className="text-gray-400 text-sm mt-1 italic">"{message}"</p>}
                     </div>
 
@@ -346,7 +342,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                       amount={finalAmount}
                       referenceType="tip"
                       referenceId={streamId}
-                      description={`Livestream tip for ${creatorEmail}`}
+                      description={`Livestream ${selectedGift ? `gift (${selectedGift.name})` : "tip"} for ${creatorEmail}`}
                       onSuccess={handlePaymentSuccess}
                       onError={(err) => toast.error("Payment failed: " + err.message)}
                       metadata={{ type: "tip", stream_id: streamId, creator_email: creatorEmail }}
@@ -357,7 +353,7 @@ export default function LiveTippingOverlay({ streamId, creatorEmail, currentUser
                       variant="ghost"
                       className="w-full text-gray-400 hover:text-white"
                     >
-                      ← Change Amount
+                      ← Change Gift
                     </Button>
                   </>
                 )}
