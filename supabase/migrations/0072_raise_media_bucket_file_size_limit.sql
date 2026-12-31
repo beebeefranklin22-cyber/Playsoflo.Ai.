@@ -1,0 +1,14 @@
+-- The "media" bucket (migration 0028) was created with no file_size_limit,
+-- so every upload fell back to Supabase's project-wide default cap, which
+-- is 50MB unless raised. Photos and thumbnails are almost always under
+-- that, so they upload fine -- but real video files routinely aren't,
+-- which is exactly what was failing ("video not uploaded, try a URL").
+--
+-- This raises the bucket's own limit to 2GB. IMPORTANT: Supabase enforces
+-- whichever is SMALLER between this per-bucket value and the project-wide
+-- "Global file size limit" (Supabase Dashboard -> Storage -> Settings) --
+-- a bucket-level limit can only lower the effective cap, never raise it
+-- past the project-wide one. If uploads over 50MB still fail after this
+-- migration runs, that dashboard setting also needs to be raised to at
+-- least 2GB (or whatever this value is changed to match).
+update storage.buckets set file_size_limit = 2147483648 where id = 'media';
