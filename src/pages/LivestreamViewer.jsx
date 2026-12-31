@@ -118,6 +118,17 @@ export default function LivestreamViewer() {
     enabled: !!streamId
   });
 
+  // Whether this viewer is an accepted co-host, allowed to publish video
+  // alongside the stream owner (CoHostManager.jsx is where a host approves
+  // these). Queried here, rather than trusted from a URL flag, because
+  // that's the only way to know it's actually still true after a refresh
+  // or a link that didn't carry the flag forward.
+  const { data: coHostRows = [] } = useQuery({
+    queryKey: ['co-host-status', streamId, currentUser?.email],
+    queryFn: () => base44.entities.CoStreamParticipant.filter({ stream_id: streamId, participant_email: currentUser.email, status: 'accepted' }),
+    enabled: !!streamId && !!currentUser?.email,
+  });
+
   // Real-time viewer count
   useEffect(() => {
     if (!streamId) return;
@@ -195,6 +206,18 @@ export default function LivestreamViewer() {
   }, [streamId, currentUser]);
 
   const isStreamCreator = currentUser?.email === stream?.created_by;
+  // isBroadcaster (set from the ?broadcaster=true URL param GoLiveNowModal
+  // appends right after creating a stream) used to be the ONLY thing this
+  // page checked before asking Agora for a "host" join role -- so the real
+  // owner, re-opening their own live stream from anywhere that link wasn't
+  // carried along (a page refresh, their own profile, the "your stream is
+  // live" notification, which links here without the flag), would be
+  // treated as a mere audience member and see "Waiting for broadcaster..."
+  // for their own stream. Actual ownership (or an accepted co-host
+  // invite) is the real, durable source of truth; the URL flag is kept
+  // only as an OR so the instant go-live flow still works before the
+  // `stream` query has even loaded.
+  const canBroadcast = isBroadcaster || isStreamCreator || coHostRows.length > 0;
 
   if (!stream) {
     return (
@@ -297,7 +320,7 @@ export default function LivestreamViewer() {
             <>
               <AgoraVideoPlayer
                 channelName={stream.agora_channel_name}
-                role={isBroadcaster ? "host" : "audience"}
+                role={canBroadcast ? "host" : "audience"}
                 onViewerJoin={() => {}}
                 onPauseChange={setIsStreamPaused}
               />
@@ -389,7 +412,7 @@ export default function LivestreamViewer() {
             <>
               <AgoraVideoPlayer
                 channelName={stream.agora_channel_name}
-                role={isBroadcaster ? "host" : "audience"}
+                role={canBroadcast ? "host" : "audience"}
                 onViewerJoin={() => {}}
                 onPauseChange={setIsStreamPaused}
               />

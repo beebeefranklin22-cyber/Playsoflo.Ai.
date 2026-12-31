@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { base44 } from "@/api/base44Client";
 import { motion, AnimatePresence } from "framer-motion";
 import { DollarSign, TrendingUp, Gift } from "lucide-react";
+import { getGiftById } from "@/lib/giftCatalog";
 
 export default function LiveTipFeed({ streamId, isCreator }) {
   const [tips, setTips] = useState([]);
@@ -71,6 +72,9 @@ export default function LiveTipFeed({ streamId, isCreator }) {
                   <div className="min-w-0">
                     <p className="text-white text-xs font-semibold truncate">
                       {tip.tipper_username || tip.tipper_name || "Anonymous"}
+                      {(tip.gift_name || getGiftById(tip.gift_id)?.name) && (
+                        <span className="text-gray-400 font-normal"> sent {getGiftById(tip.gift_id)?.emoji || "🎁"} {tip.gift_name || getGiftById(tip.gift_id)?.name}</span>
+                      )}
                     </p>
                     {tip.message && (
                       <p className="text-gray-400 text-xs truncate italic">"{tip.message}"</p>
