@@ -1,8 +1,18 @@
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { requireUser } from '../_lib/auth.js';
-import { retrievePaymentIntent } from '../_lib/stripe.js';
-import { consumeVerifiedPaymentIntent } from '../_lib/orderHelpers.js';
+import { retrievePaymentIntent, refundPaymentIntent } from '../_lib/stripe.js';
+import { consumeVerifiedPaymentIntent, round2 } from '../_lib/orderHelpers.js';
 import { calculateDeliveryPriceServer } from '../_lib/deliveryPricing.js';
+
+// Package delivery had no cancellation path at all -- unlike rides, there
+// was no way for a sender to back out once an order was placed. Mirrors
+// rides.js's CANCELLATION_FEE_BY_STATUS: free before a driver is assigned,
+// a small fee once a driver has committed time to it.
+const CANCELLATION_FEE_BY_STATUS = {
+  pending: 0,
+  driver_assigned: 2,
+  picked_up: 5,
+};
 
 // Backs createDeliveryOrder, acceptDelivery, and completeDelivery. action
 // defaults to 'update_status' so existing completeDelivery.js callers
@@ -23,6 +33,8 @@ export default async function handler(req, res) {
   try {
     if (action === 'create') return res.status(200).json(await createDeliveryOrder(admin, user, req.body));
     if (action === 'accept') return res.status(200).json(await acceptDelivery(admin, user, req.body));
+    if (action === 'cancel') return res.status(200).json(await cancelDelivery(admin, user, req.body));
+    if (action === 'driver_cancel') return res.status(200).json(await driverCancelDelivery(admin, user, req.body));
     return res.status(200).json(await updateDeliveryStatus(admin, user, req.body));
   } catch (err) {
     console.error('delivery handler error:', err);
@@ -195,6 +207,100 @@ async function updateDeliveryStatus(admin, user, { order_id, new_status, message
       });
       if (moveError) console.error('Failed to credit delivery earnings for', order_id, moveError);
     }
+  }
+
+  return { success: true };
+}
+
+// Package delivery previously had no cancellation path for senders at all.
+// Mirrors cancelRide in rides.js: recompute the fee server-side from the
+// order's CURRENT status (never trust a client-supplied fee), pay it to
+// the driver if one was already assigned, then refund the rest of what
+// was actually collected the same way it was paid (wallet credit or a
+// real Stripe refund).
+async function cancelDelivery(admin, user, { order_id, cancellation_reason }) {
+  const { data: order, error: fetchError } = await admin.from('delivery_orders').select('*').eq('id', order_id).single();
+  if (fetchError || !order) throw new Error('Delivery order not found');
+  if (order.sender_email !== user.email) throw new Error('You are not the sender of this delivery');
+  if (order.status === 'cancelled') return { success: true };
+  if (['in_transit', 'delivered'].includes(order.status)) {
+    throw new Error('This delivery is already in progress and can no longer be cancelled');
+  }
+
+  const fee = CANCELLATION_FEE_BY_STATUS[order.status] ?? 0;
+
+  if (fee > 0 && order.driver_email) {
+    const { error: moveError } = await admin.rpc('wallet_move', {
+      p_from_email: user.email,
+      p_to_email: order.driver_email,
+      p_debit_amount: fee,
+      p_credit_amount: fee,
+      p_reference_type: 'delivery_cancellation_fee',
+      p_reference_id: order_id,
+      p_memo: cancellation_reason || null,
+    });
+    if (moveError) {
+      if (String(moveError.message).includes('insufficient balance')) throw new Error('Insufficient balance to pay the cancellation fee');
+      throw moveError;
+    }
+  }
+
+  const refundAmount = order.payment_collected ? round2((order.price_total || 0) - fee) : 0;
+  if (refundAmount > 0) {
+    if (!order.payment_intent_id) {
+      const { error: refundError } = await admin.rpc('wallet_move', {
+        p_from_email: null, p_to_email: user.email, p_debit_amount: null, p_credit_amount: refundAmount,
+        p_reference_type: 'delivery_cancellation_refund', p_reference_id: order_id, p_memo: null,
+      });
+      if (refundError) throw refundError;
+    } else {
+      await refundPaymentIntent({ paymentIntentId: order.payment_intent_id, amountCents: Math.round(refundAmount * 100) });
+    }
+  }
+
+  const { error } = await admin
+    .from('delivery_orders')
+    .update({ status: 'cancelled', cancellation_reason, cancelled_by: user.email })
+    .eq('id', order_id);
+  if (error) throw error;
+
+  if (order.driver_email) {
+    await admin.from('notifications').insert({
+      recipient_email: order.driver_email,
+      type: 'system_alert',
+      title: 'Delivery Cancelled',
+      message: `The sender cancelled delivery #${order.order_number?.substring(0, 8) || order_id}.`,
+      reference_type: 'delivery',
+      reference_id: order_id,
+    });
+  }
+
+  return { success: true, fee_charged: fee, refunded: refundAmount };
+}
+
+// A driver backing out releases the order back to the pool rather than
+// leaving the customer stuck with an assigned driver who never shows.
+async function driverCancelDelivery(admin, user, { order_id, cancellation_reason }) {
+  const { data: order, error: fetchError } = await admin.from('delivery_orders').select('*').eq('id', order_id).single();
+  if (fetchError || !order) throw new Error('Delivery order not found');
+  if (order.driver_email !== user.email) throw new Error('You are not the assigned driver for this delivery');
+  if (['cancelled', 'delivered'].includes(order.status)) return { success: true };
+
+  const { error } = await admin
+    .from('delivery_orders')
+    .update({ status: 'pending', driver_email: null, cancellation_reason, cancelled_by: user.email })
+    .eq('id', order_id);
+  if (error) throw error;
+
+  if (order.sender_email) {
+    await admin.from('notifications').insert({
+      recipient_email: order.sender_email,
+      type: 'system_alert',
+      title: 'Driver Cancelled',
+      message: `Your driver had to cancel delivery #${order.order_number?.substring(0, 8) || order_id}. We're finding another one now.`,
+      reference_type: 'delivery',
+      reference_id: order_id,
+    });
   }
 
   return { success: true };
