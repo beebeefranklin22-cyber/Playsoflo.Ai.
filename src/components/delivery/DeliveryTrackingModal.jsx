@@ -1,8 +1,10 @@
 import React, { useState } from "react";
-import { X, MapPin, Package, Truck, CheckCircle, Clock, Star, Navigation, MessageCircle } from "lucide-react";
+import { X, MapPin, Package, Truck, CheckCircle, Clock, Star, Navigation, MessageCircle, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { createPageUrl } from "@/utils";
 import { base44 } from "@/api/base44Client";
 import LiveGPSTracking from "./LiveGPSTracking";
 import RatingModal from "./RatingModal";
@@ -10,6 +12,7 @@ import DeliveryChatModal from "../chat/DeliveryChatModal";
 import DeliveryCancellationModal from "./DeliveryCancellationModal";
 
 export default function DeliveryTrackingModal({ delivery, currentUser, onClose }) {
+  const navigate = useNavigate();
   const [showRating, setShowRating] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
@@ -144,6 +147,16 @@ export default function DeliveryTrackingModal({ delivery, currentUser, onClose }
                 Cancel Delivery
               </Button>
             )}
+            <Button
+              onClick={() => navigate(
+                `${createPageUrl("Disputes")}?reference_type=delivery&reference_id=${liveDelivery.id}&respondent_email=${encodeURIComponent(liveDelivery.driver_email || '')}`
+              )}
+              variant="outline"
+              size="icon"
+              className="border-red-500/30 text-red-400"
+            >
+              <AlertTriangle className="w-4 h-4" />
+            </Button>
           </div>
 
           {/* Delivery Details */}

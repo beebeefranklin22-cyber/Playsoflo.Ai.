@@ -9,6 +9,7 @@ import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import CancellationModal from "../ride/CancellationModal";
 import PassengerVerificationModal from "../ride/PassengerVerificationModal";
+import DriverRatingModal from "../ride/DriverRatingModal";
 import { MapContainer, TileLayer, Marker } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { acceptRideSecure } from "@/functions/acceptRideSecure";
@@ -430,7 +431,7 @@ export default function RideRequestCard({ ride, onAccept, onDecline, onNavigate 
                     if (data?.error) throw new Error(data.error);
 
                     toast.success('Ride completed! Passenger notified');
-                    onAccept?.();
+                    setShowRating(true);
                   } catch (err) {
                     toast.error(err.message || 'Failed to complete ride');
                   } finally {
@@ -474,6 +475,16 @@ export default function RideRequestCard({ ride, onAccept, onDecline, onNavigate 
               onClose={() => setShowVerification(false)}
               ride={ride}
               onVerified={() => handleStatusUpdate('accepted', 'Driver Arrived', 'Your driver has arrived and verified your identity')}
+            />
+          )}
+
+          {showRating && (
+            <DriverRatingModal
+              ride={ride}
+              onClose={() => {
+                setShowRating(false);
+                onAccept?.();
+              }}
             />
           )}
         </CardContent>
