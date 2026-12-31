@@ -111,7 +111,7 @@ export default function InventoryManager() {
             <InventoryBulkImport currentUser={currentUser} />
           </TabsContent>
           <TabsContent value="orders">
-            <StoreOrdersManager currentUser={currentUser} />
+            <StoreOrdersManager currentUser={currentUser} scope="inventory" />
           </TabsContent>
           <TabsContent value="fulfillment">
             <StoreFulfillmentSettings currentUser={currentUser} />

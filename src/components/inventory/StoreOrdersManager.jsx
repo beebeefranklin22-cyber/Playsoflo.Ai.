@@ -10,6 +10,8 @@ import {
   Search, RefreshCw, ExternalLink, User, ShoppingBag
 } from "lucide-react";
 import { toast } from "sonner";
+import { useNewArrivalAlert } from "@/hooks/useNewArrivalAlert";
+import IncomingWorkAlert from "../notifications/IncomingWorkAlert";
 
 const STATUS_COLORS = {
   pending:          "bg-yellow-500/20 text-yellow-400 border-yellow-500/30",
@@ -29,7 +31,7 @@ const FULFILLMENT_ICON = {
   local_delivery: <Package className="w-4 h-4 text-orange-400" />,
 };
 
-export default function StoreOrdersManager({ currentUser }) {
+export default function StoreOrdersManager({ currentUser, scope = "all" }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [filterFulfillment, setFilterFulfillment] = useState("all");
@@ -39,11 +41,24 @@ export default function StoreOrdersManager({ currentUser }) {
   const [trackingUrlInput, setTrackingUrlInput] = useState("");
 
   const { data: orders = [], isLoading, refetch } = useQuery({
-    queryKey: ["store-orders", currentUser?.email],
-    queryFn: () => base44.entities.Order.filter({ provider_email: currentUser.email, order_type: "inventory" }),
+    queryKey: ["store-orders", currentUser?.email, scope],
+    queryFn: () => base44.entities.Order.filter({
+      provider_email: currentUser.email,
+      // order_type here distinguishes an inventory_products-sourced order
+      // from a regular marketplace_items one (set at checkout time by
+      // EcommerceOrderModal.jsx / api/_lib/orderHelpers.js). This used to
+      // always filter on order_type: "inventory" -- a value that write
+      // path never actually set, so this screen could never show a single
+      // real order. "all" lets this same component double as the general
+      // order-fulfillment view (e.g. from ProviderHub) when embedded
+      // without the inventory-only scope.
+      ...(scope === "inventory" ? { order_type: "inventory" } : {}),
+    }),
     enabled: !!currentUser,
     refetchInterval: 20000,
   });
+
+  const [newOrder, clearNewOrder] = useNewArrivalAlert(orders, (o) => o.id);
 
   const filtered = orders.filter(o => {
     if (filterFulfillment !== "all" && o.fulfillment_method !== filterFulfillment) return false;
@@ -51,8 +66,8 @@ export default function StoreOrdersManager({ currentUser }) {
     if (search) {
       const q = search.toLowerCase();
       return (
-        o.product_name?.toLowerCase().includes(q) ||
-        o.user_email?.toLowerCase().includes(q) ||
+        o.item_title?.toLowerCase().includes(q) ||
+        o.customer_email?.toLowerCase().includes(q) ||
         o.tracking_number?.toLowerCase().includes(q)
       );
     }
@@ -68,9 +83,9 @@ export default function StoreOrdersManager({ currentUser }) {
     });
     // Send email notification to customer
     await base44.integrations.Core.SendEmail({
-      to: order.user_email,
+      to: order.customer_email,
       subject: `Your order is ready for pickup! 🎉`,
-      body: `Hi there!\n\nGreat news — your order of "${order.product_name}" is ready for pickup.\n\n📍 Pickup Location: ${order.pickup_location || "Contact the store for the address."}\n\nPlease bring your order confirmation when you arrive.\n\nThank you for your order!`,
+      body: `Hi there!\n\nGreat news — your order of "${order.item_title}" is ready for pickup.\n\n📍 Pickup Location: ${order.pickup_location || "Contact the store for the address."}\n\nPlease bring your order confirmation when you arrive.\n\nThank you for your order!`,
     });
     queryClient.invalidateQueries(["store-orders"]);
     toast.success("Customer notified — order marked as ready for pickup!");
@@ -86,9 +101,9 @@ export default function StoreOrdersManager({ currentUser }) {
     });
     // Notify customer
     await base44.integrations.Core.SendEmail({
-      to: order.user_email,
+      to: order.customer_email,
       subject: `Your order has shipped! 📦`,
-      body: `Hi there!\n\nYour order of "${order.product_name}" has been shipped via ${order.shipping_carrier || "carrier"}.\n\n🚚 Tracking Number: ${trackingInput.trim()}\n${trackingUrlInput.trim() ? `🔗 Track your package: ${trackingUrlInput.trim()}\n` : ""}\nExpect delivery within the carrier's standard timeframe.\n\nThank you!`,
+      body: `Hi there!\n\nYour order of "${order.item_title}" has been shipped via ${order.shipping_carrier || "carrier"}.\n\n🚚 Tracking Number: ${trackingInput.trim()}\n${trackingUrlInput.trim() ? `🔗 Track your package: ${trackingUrlInput.trim()}\n` : ""}\nExpect delivery within the carrier's standard timeframe.\n\nThank you!`,
     });
     setTrackingInput("");
     setTrackingUrlInput("");
@@ -115,6 +130,17 @@ export default function StoreOrdersManager({ currentUser }) {
 
   return (
     <div className="space-y-5">
+      <IncomingWorkAlert
+        open={!!newOrder}
+        onClose={clearNewOrder}
+        icon={ShoppingBag}
+        title="New Order!"
+        subtitle={newOrder?.item_title}
+        details={[
+          { label: "Customer", value: newOrder?.customer_email },
+          { label: "Total", value: newOrder ? `$${newOrder.total_amount}` : "" },
+        ]}
+      />
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
@@ -195,10 +221,10 @@ export default function StoreOrdersManager({ currentUser }) {
 
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-white font-semibold">{order.product_name}</p>
+                    <p className="text-white font-semibold">{order.item_title}</p>
                     <div className="flex items-center gap-2 mt-0.5">
                       <User className="w-3 h-3 text-gray-500" />
-                      <span className="text-gray-400 text-xs">{order.user_email}</span>
+                      <span className="text-gray-400 text-xs">{order.customer_email}</span>
                       {order.quantity > 1 && <span className="text-gray-500 text-xs">× {order.quantity}</span>}
                     </div>
                   </div>

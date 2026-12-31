@@ -388,12 +388,16 @@ export async function createOrderRow(admin, orderType, ctx) {
       pass_perks: isPass ? (ctx.pass_perks || []) : null,
     };
   } else {
-    // orders (product_order) share this generic shape
+    // orders (product_order) share this generic shape. order_type here
+    // distinguishes which catalog an item_id came from (marketplace_items
+    // vs inventory_products) -- StoreOrdersManager.jsx filters on this to
+    // show a store owner only their own inventory-sourced orders.
     row = {
       customer_email: ctx.customerEmail,
       provider_email: ctx.provider_email,
       item_id: ctx.item_id,
       item_title: ctx.item_title,
+      order_type: ctx.item_type || 'marketplace',
       quantity: ctx.quantity || 1,
       subtotal: ctx.itemSubtotal,
       platform_fee: ctx.platformFee,
@@ -428,4 +432,17 @@ export async function createOrderRow(admin, orderType, ctx) {
   }
 
   return { id: data.id, row: data };
+}
+
+// Best-effort stock decrement for an inventory_products-sourced sale (called
+// after the order row is created, for product_order checkouts tagged
+// item_type: 'inventory'). Guarded server-side (decrement_inventory_stock
+// RPC, migration 0068) so it never takes stock below 0 under concurrent
+// purchases. Not gating payment on this succeeding -- a failed decrement
+// here means the sale still went through correctly, just without a
+// perfectly accurate stock count, rather than money moving with no order
+// created at all.
+export async function decrementInventoryStock(admin, itemId, quantity) {
+  const { error } = await admin.rpc('decrement_inventory_stock', { p_item_id: itemId, p_quantity: quantity });
+  if (error) console.error('Failed to decrement stock for', itemId, error);
 }
